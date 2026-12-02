@@ -318,6 +318,10 @@ if ($view === 'revenue') {
     // (two bars per month), so its comparison is not optional.
     $compare = ($gran === 'year') ? true : ($_GET['compare'] ?? '1') !== '0';
 
+    // Chart unit: PKR earned (default) or patient COUNT. Same bars, same days,
+    // same four colours — only the unit changes.
+    $metric = (($_GET['metric'] ?? '') === 'pat') ? 'pat' : 'pkr';
+
     $chartKeys = [];    // bucket keys in display order
     $chartLabels = [];  // x-axis label per key
 
@@ -354,7 +358,8 @@ if ($view === 'revenue') {
         }
     }
 
-    // One period's stacked series: [bucket => [full, revisit]].
+    // One period's stacked series: [bucket => [<cat> => PKR, <cat>_n => count]]
+    // for the four visit categories below.
     // Amounts are the DOCTOR'S EARNED share — (paid − tax) × share% — not gross
     // billed (the clinic keeps the rest). Same formula as dashboard.php.
     // Consultations count when their bill is PAID, attributed to visit_date.
@@ -364,53 +369,56 @@ if ($view === 'revenue') {
                         THEN (b2.paid_amount - b2.paid_amount * dr.consult_tax_pct / 100) * dr.consult_share_pct / 100
                         ELSE b2.paid_amount * dr.consult_share_pct / 100 END)";
 
+    // Category of a visit — each visit lands in exactly ONE, first match wins:
+    //   free    — FREE_FOLLOWUP (no charge, earns 0)
+    //   partial — bill paid short of its total (same test as pay_badge() → "Partial");
+    //             beats 'disc' so a part-paid half-price revisit counts as partial
+    //   disc    — any other revisit tier (½ / ¾ / other-doctor), paid in full
+    //   full    — FULL fee, paid in full
+    // fee_type NULL (pre-migration rows) matches nothing → left out, exactly as the
+    // old Full/Revisit split left it out.
+    $catExpr = "(CASE WHEN v.consultation_fee_type = 'FREE_FOLLOWUP' THEN 'free'
+                       WHEN v.consultation_fee_type IS NULL THEN NULL
+                       WHEN b2.paid_amount IS NOT NULL AND b2.paid_amount + 0.005 < b2.grand_total THEN 'partial'
+                       WHEN v.consultation_fee_type <> 'FULL' THEN 'disc'
+                       ELSE 'full' END)";
+
     // visits.visit_date is a DATE, so HOUR() on it is always 0 — the hourly
     // (day) view has to read the registration TIMESTAMP instead. Every other
     // granularity buckets on visit_date, which is the clinical day the money is
     // attributed to.
     $bucketCol = ($gran === 'day') ? 'v.created_at' : 'v.visit_date';
 
-    $seriesFor = function (string $start, string $end) use ($pdo, $doctorId, $bucketExpr, $earnedExpr, $bucketCol): array {
+    $seriesFor = function (string $start, string $end) use ($pdo, $doctorId, $bucketExpr, $earnedExpr, $catExpr, $bucketCol): array {
         $buckets = [];
 
-        $cSql = "
-            SELECT " . sprintf($bucketExpr, $bucketCol) . " AS b,
-                   SUM(CASE WHEN v.consultation_fee_type = 'FULL' THEN $earnedExpr ELSE 0 END) AS full_amt,
-                   SUM(CASE WHEN v.consultation_fee_type <> 'FULL' THEN $earnedExpr ELSE 0 END) AS revisit_amt,
-                   SUM(CASE WHEN v.consultation_fee_type = 'FULL' THEN 1 ELSE 0 END) AS full_n,
-                   SUM(CASE WHEN v.consultation_fee_type <> 'FULL' THEN 1 ELSE 0 END) AS revisit_n
+        $mkSql = function (string $amtExpr) use ($bucketExpr, $bucketCol, $catExpr): string {
+            return "
+            SELECT " . sprintf($bucketExpr, $bucketCol) . " AS b, $catExpr AS cat,
+                   SUM($amtExpr) AS amt, COUNT(*) AS n
             FROM visits v
             JOIN bills b2 ON b2.visit_id = v.id AND b2.status = 'paid' AND b2.voided_at IS NULL
             JOIN users dr ON dr.id = v.doctor_id
             WHERE v.doctor_id = ? AND v.visit_date BETWEEN ? AND ?
-            GROUP BY b
-        ";
+            GROUP BY b, cat
+            ";
+        };
         try {
-            $c = $pdo->prepare($cSql);
+            $c = $pdo->prepare($mkSql($earnedExpr));
             $c->execute([$doctorId, $start, $end]);
             $rows = $c->fetchAll();
         } catch (PDOException $e) {
             // consult_share columns not migrated yet — earnings read zero, but the
             // counts still matter, so re-run the same buckets without the amounts.
-            $cSql0 = "
-                SELECT " . sprintf($bucketExpr, $bucketCol) . " AS b,
-                       0 AS full_amt, 0 AS revisit_amt,
-                       SUM(CASE WHEN v.consultation_fee_type = 'FULL' THEN 1 ELSE 0 END) AS full_n,
-                       SUM(CASE WHEN v.consultation_fee_type <> 'FULL' THEN 1 ELSE 0 END) AS revisit_n
-                FROM visits v
-                JOIN bills b2 ON b2.visit_id = v.id AND b2.status = 'paid' AND b2.voided_at IS NULL
-                WHERE v.doctor_id = ? AND v.visit_date BETWEEN ? AND ?
-                GROUP BY b
-            ";
-            $c = $pdo->prepare($cSql0);
+            $c = $pdo->prepare($mkSql('0'));
             $c->execute([$doctorId, $start, $end]);
             $rows = $c->fetchAll();
         }
         foreach ($rows as $r) {
-            $buckets[(int) $r['b']]['full'] = (float) $r['full_amt'];
-            $buckets[(int) $r['b']]['revisit'] = (float) $r['revisit_amt'];
-            $buckets[(int) $r['b']]['full_n'] = (int) $r['full_n'];
-            $buckets[(int) $r['b']]['revisit_n'] = (int) $r['revisit_n'];
+            $cat = $r['cat'];
+            if (!in_array($cat, ['full', 'partial', 'disc', 'free'], true)) { continue; }
+            $buckets[(int) $r['b']][$cat] = (float) $r['amt'];
+            $buckets[(int) $r['b']][$cat . '_n'] = (int) $r['n'];
         }
         return $buckets;
     };
@@ -426,23 +434,18 @@ if ($view === 'revenue') {
     // no counterpart in a shorter month, which reads as zero; that's correct.
 
     $sum = fn(array $series, string $k) => array_sum(array_map(fn($b) => (float) ($b[$k] ?? 0), $series));
-    $tot = [
-        'full' => $sum($curSeries, 'full'),   'full_n' => (int) $sum($curSeries, 'full_n'),
-        'revisit' => $sum($curSeries, 'revisit'), 'revisit_n' => (int) $sum($curSeries, 'revisit_n'),
-    ];
-    $totAll = $tot['full'] + $tot['revisit'];
-    $prevAll = $sum($prevSeries, 'full') + $sum($prevSeries, 'revisit');
+    $catKeys = ['full', 'partial', 'disc', 'free'];
+    $tot = [];
+    foreach ($catKeys as $ck) {
+        $tot[$ck] = $sum($curSeries, $ck);
+        $tot[$ck . '_n'] = (int) $sum($curSeries, $ck . '_n');
+    }
+    $totAll  = array_sum(array_map(fn($ck) => $tot[$ck], $catKeys));
+    $prevAll = array_sum(array_map(fn($ck) => $sum($prevSeries, $ck), $catKeys));
+    // Same two figures in PATIENTS (for the Patients metric).
+    $totAllN  = array_sum(array_map(fn($ck) => $tot[$ck . '_n'], $catKeys));
+    $prevAllN = array_sum(array_map(fn($ck) => (int) $sum($prevSeries, $ck . '_n'), $catKeys));
 
-    // Revisit mix inside the period (counts by tier) for the summary card.
-    $mixQ = $pdo->prepare("
-        SELECT v.consultation_fee_type AS ft, COUNT(*) AS n
-        FROM visits v
-        JOIN bills b ON b.visit_id = v.id AND b.status = 'paid' AND b.voided_at IS NULL
-        WHERE v.doctor_id = ? AND v.visit_date BETWEEN ? AND ? AND v.consultation_fee_type <> 'FULL'
-        GROUP BY v.consultation_fee_type
-    ");
-    $mixQ->execute([$doctorId, $curStart, $curEnd]);
-    $revisitMix = array_column($mixQ->fetchAll(), 'n', 'ft');
 
     // ------------------------------------------------------------------------
     // Payout split (OPD / IPD / Procedures + tax + final payable), shown under
@@ -842,69 +845,111 @@ require __DIR__ . '/partials/head.php';
                 <?php
                 // The chart is the shared partial both consoles use, so the
                 // doctor's "month report" and the admin's are the same object.
-                // Bars here are this doctor's EARNED share; the Full/Revisit
-                // split the flat bar drops is preserved in the tooltip.
+                // Bars are STACKED by visit category (Full paid / Partial paid /
+                // Discounted revisit / Free follow-up) and the metric toggle flips
+                // them between this doctor's EARNED share (PKR) and patient counts.
+                $isPat = ($metric === 'pat');
+                $mval = function (array $b, string $ck) use ($isPat): float {
+                    return (float) ($b[$isPat ? $ck . '_n' : $ck] ?? 0);
+                };
+                $stackDefs = [   // bottom → top; Sorbet palette (approved mock)
+                    'full'    => ['Full paid',          '#14B8A6', '#0F766E'],
+                    'partial' => ['Partial paid',       '#FB7185', '#E11D48'],
+                    'disc'    => ['Discounted revisit', '#C4B5FD', '#8B5CF6'],
+                    'free'    => ['Free follow-up',     '#FCD34D', '#F59E0B'],
+                ];
                 $pcBuckets = [];
-                foreach ($bucketKeys as $bk) {
-                    $b = $curSeries[$bk] ?? [];
-                    $pcBuckets[$bk] = (float) ($b['full'] ?? 0) + (float) ($b['revisit'] ?? 0);
+                $pcStack = [];
+                foreach ($stackDefs as $ck => [$sl, $sa, $sb]) {
+                    $vals = [];
+                    foreach ($bucketKeys as $bk) {
+                        $vals[$bk] = $mval($curSeries[$bk] ?? [], $ck);
+                        $pcBuckets[$bk] = ($pcBuckets[$bk] ?? 0.0) + $vals[$bk];
+                    }
+                    $pcStack[] = [
+                        'key' => $ck, 'label' => $sl, 'a' => $sa, 'b' => $sb, 'vals' => $vals,
+                        // Free follow-ups earn 0, so in PKR mode they can't have a bar.
+                        'off' => (!$isPat && $ck === 'free'), 'legend' => (!$isPat && $ck === 'free') ? '(0 PKR)' : '',
+                    ];
                 }
+                $pcMetric    = $metric;
+                $pcMetricUrl = function (string $m) use ($gran, $period, $compare) {
+                    return qs_view('revenue', ['gran' => $gran, 'period' => $period, 'compare' => $compare ? '1' : '0', 'metric' => $m]);
+                };
                 $pcKeys      = $bucketKeys;
                 $pcLabels    = $chartLabels;
                 $pcGran      = $gran;
                 $pcPeriodLbl = $periodLabel;
                 $pcSeriesLbl = ($gran === 'year') ? $periodLabel : 'Earnings';
-                $pcUnit      = 'PKR';
-                // Year: draw last year beside this year — two bars per month.
+                $pcUnit      = $isPat ? 'patients' : 'PKR';
+                // Year: last year is drawn as a dashed tick on each month's bar
+                // (the partial draws a tick, not a second bar, when stacked).
                 $pcBuckets2 = null;
                 if ($gran === 'year') {
                     $pcBuckets2 = [];
                     foreach ($bucketKeys as $bk) {
                         $p = $prevSeries[$bk] ?? [];
-                        $pcBuckets2[$bk] = (float) ($p['full'] ?? 0) + (float) ($p['revisit'] ?? 0);
+                        $pcBuckets2[$bk] = 0.0;
+                        foreach ($stackDefs as $ck => $_d) { $pcBuckets2[$bk] += $mval($p, $ck); }
                     }
                     $pcSeriesLbl2 = $prevLabel;
                 }
-                $pcPrevUrl   = $navPrev !== null ? qs_view('revenue', ['gran' => $gran, 'period' => $navPrev, 'compare' => $compare ? '1' : '0']) : null;
-                $pcNextUrl   = $navNext !== null ? qs_view('revenue', ['gran' => $gran, 'period' => $navNext, 'compare' => $compare ? '1' : '0']) : null;
-                $pcTabUrl    = function (string $g) { return qs_view('revenue', ['gran' => $g]); };
-                $pcTipFmt    = function (string $lab, float $v) use ($curSeries, $bucketKeys, $chartLabels) {
+                $mq = ['metric' => $metric];
+                $pcPrevUrl   = $navPrev !== null ? qs_view('revenue', ['gran' => $gran, 'period' => $navPrev, 'compare' => $compare ? '1' : '0'] + $mq) : null;
+                $pcNextUrl   = $navNext !== null ? qs_view('revenue', ['gran' => $gran, 'period' => $navNext, 'compare' => $compare ? '1' : '0'] + $mq) : null;
+                $pcTabUrl    = function (string $g) use ($mq) { return qs_view('revenue', ['gran' => $g] + $mq); };
+                $pcTipFmt    = function (string $lab, float $v) use ($curSeries, $bucketKeys, $chartLabels, $stackDefs, $mval, $isPat) {
                     $i = array_search($lab, $chartLabels, true);
                     $b = ($i !== false && isset($bucketKeys[$i])) ? ($curSeries[$bucketKeys[$i]] ?? []) : [];
-                    return $lab . ' — ' . number_format($v) . ' PKR (Full '
-                         . number_format((float) ($b['full'] ?? 0)) . ' · Revisits '
-                         . number_format((float) ($b['revisit'] ?? 0)) . ')';
+                    $t = $lab . ' — ' . number_format($v) . ($isPat ? ' patients' : ' PKR');
+                    foreach ($stackDefs as $ck => [$sl]) {
+                        $t .= "\n" . $sl . ': ' . number_format($mval($b, $ck)) . ($isPat ? '' : ' PKR');
+                    }
+                    return $t;
                 };
                 require __DIR__ . '/partials/period_chart.php';
                 ?>
 
+                <?php
+                $cmpCur  = $isPat ? $totAllN  : $totAll;
+                $cmpPrev = $isPat ? $prevAllN : $prevAll;
+                $cmpUnit = $isPat ? 'patients' : 'PKR';
+                ?>
                 <?php if ($compare): ?>
                 <div class="cmp-line">
-                    <span>vs <?= htmlspecialchars($prevLabel) ?>: <b class="tnum"><?= fmt_amt($prevAll) ?> PKR</b>
-                    <?php if ($prevAll > 0): $delta = ($totAll - $prevAll) / $prevAll * 100; ?>
+                    <span>vs <?= htmlspecialchars($prevLabel) ?>: <b class="tnum"><?= fmt_amt($cmpPrev) ?> <?= $cmpUnit ?></b>
+                    <?php if ($cmpPrev > 0): $delta = ($cmpCur - $cmpPrev) / $cmpPrev * 100; ?>
                         <b class="<?= $delta >= 0 ? 'up' : 'down' ?>"><?= $delta >= 0 ? '+' : '' ?><?= number_format($delta, 1) ?>%</b>
                     <?php endif; ?></span>
-                    <a class="btn secondary small" href="<?= qs_view('revenue', ['gran' => $gran, 'period' => $period, 'compare' => '0']) ?>">Hide comparison</a>
+                    <a class="btn secondary small" href="<?= qs_view('revenue', ['gran' => $gran, 'period' => $period, 'compare' => '0', 'metric' => $metric]) ?>">Hide comparison</a>
                 </div>
                 <?php elseif (in_array($gran, ['month', 'year'], true)): ?>
                 <div class="cmp-line">
                     <span class="muted">Comparison hidden</span>
-                    <a class="btn secondary small" href="<?= qs_view('revenue', ['gran' => $gran, 'period' => $period, 'compare' => '1']) ?>">Compare vs <?= htmlspecialchars($prevLabel) ?></a>
+                    <a class="btn secondary small" href="<?= qs_view('revenue', ['gran' => $gran, 'period' => $period, 'compare' => '1', 'metric' => $metric]) ?>">Compare vs <?= htmlspecialchars($prevLabel) ?></a>
                 </div>
                 <?php endif; ?>
 
-                <div class="sum-grid" style="margin-top:20px">
+                <?php
+                $cardSub = [
+                    'full'    => 'paid in full',
+                    'partial' => 'paid less than billed',
+                    'disc'    => '½ · ¾ · other-doctor',
+                    'free'    => '1st revisit, no charge',
+                ];
+                ?>
+                <div class="sum-grid sum-grid-4" style="margin-top:20px">
+                    <?php foreach ($stackDefs as $ck => [$sl, $sa, $sb]):
+                        $cp = $tot[$ck]; $cn = $tot[$ck . '_n'];
+                        $big = $isPat ? number_format($cn) . ' patient' . ($cn === 1 ? '' : 's') : fmt_amt($cp) . ' PKR';
+                        $small = $isPat ? ($ck === 'free' ? '0 PKR' : fmt_amt($cp) . ' PKR') . ' · ' . $cardSub[$ck]
+                                        : $cn . ' visit' . ($cn === 1 ? '' : 's') . ' · ' . $cardSub[$ck]; ?>
                     <div class="sum">
-                        <div class="lab"><span class="dotk" style="background:var(--primary)"></span>Full consultations</div>
-                        <div class="val tnum"><?= fmt_amt($tot['full']) ?> PKR</div>
-                        <div class="cnt tnum"><?= $tot['full_n'] ?> paid consultation<?= $tot['full_n'] === 1 ? '' : 's' ?></div>
+                        <div class="lab"><span class="dotk" style="background:linear-gradient(135deg,<?= $sa ?>,<?= $sb ?>)"></span><?= htmlspecialchars($sl) ?></div>
+                        <div class="val tnum"><?= $big ?></div>
+                        <div class="cnt tnum"><?= htmlspecialchars($small) ?></div>
                     </div>
-                    <div class="sum">
-                        <div class="lab"><span class="dotk" style="background:#9BA8AB"></span>Revisits</div>
-                        <div class="val tnum"><?= fmt_amt($tot['revisit']) ?> PKR</div>
-                        <div class="cnt tnum"><?= $tot['revisit_n'] ?> revisit<?= $tot['revisit_n'] === 1 ? '' : 's' ?>
-                            (<?= (int) ($revisitMix['FREE_FOLLOWUP'] ?? 0) ?> 1st · <?= (int) ($revisitMix['HALF_FOLLOWUP'] ?? 0) ?> repeat · <?= (int) ($revisitMix['THREE_QUARTER_FOLLOWUP'] ?? 0) ?> late · <?= (int) ($revisitMix['CROSS_DOCTOR_HALF'] ?? 0) ?> other-doctor)</div>
-                    </div>
+                    <?php endforeach; ?>
                 </div>
                 <div class="rev-total">
                     <span>Total earnings — <?= htmlspecialchars($periodLabel) ?></span>

@@ -32,6 +32,17 @@
  * has two bars, month 2 has two, and so on. Without it the chart is a single
  * series and nothing about the other views changes.
  *
+ * OPTIONAL STACKED MODE (doctor Revenue tab, 2026-12-02) — opt-in, so the admin
+ * income report is untouched:
+ *   $pcStack   array<int, array{key,label,a,b,vals:array<key,float>,off?:bool,legend?:string}>
+ *              bottom→top segments; $pcBuckets must still hold each bucket's TOTAL
+ *              (axis, Total/Best/Average read it). Each segment is a gradient a→b.
+ *              'off' strikes the legend entry (series that is always zero).
+ *   $pcMetric  'pkr'|'pat'  + $pcMetricUrl callable(string $m): string → renders the
+ *              "PKR earned | Patients" toggle.
+ * With $pcStack set, the paired second series is drawn as a dashed TICK on the
+ * current bar (stacked pairs are unreadable) instead of a second bar.
+ *
  * The bars are a plain inline SVG — the app ships no chart library and this
  * keeps the view printable and dependency-free.
  */
@@ -46,6 +57,12 @@ $pcLabels   = $pcLabels   ?? [];
 // A paired series is opt-in; null/absent keeps the original single-bar chart.
 $pcBuckets2   = $pcBuckets2 ?? null;
 $pcPaired     = is_array($pcBuckets2);
+$pcStack      = (isset($pcStack) && is_array($pcStack) && $pcStack) ? $pcStack : null;
+$pcMetric     = $pcMetric ?? null;
+$pcMetricUrl  = $pcMetricUrl ?? null;
+// Stacked + paired = one bar per slot (tick for last period), so geometry
+// follows the single-bar path.
+$pcPairedBars = $pcPaired && !$pcStack;
 $pcSeriesLbl2 = $pcSeriesLbl2 ?? 'Previous';
 
 // ---- Axis scale -------------------------------------------------------------
@@ -90,8 +107,8 @@ $pcSlot  = $pcPlotW / $pcN;
 // Bar takes ~62% of its slot, like the reference's airy spacing. A paired slot
 // splits that width between the two bars with a hairline gap, so the PAIR still
 // occupies the same footprint one bar would and the rhythm stays even.
-$pcGap   = $pcPaired ? max(1.0, $pcSlot * 0.05) : 0.0;
-$pcBarW  = $pcPaired
+$pcGap   = $pcPairedBars ? max(1.0, $pcSlot * 0.05) : 0.0;
+$pcBarW  = $pcPairedBars
     ? max(2.0, min(14.0, ($pcSlot * 0.72 - $pcGap) / 2))
     : max(2.0, min(22.0, $pcSlot * 0.62));
 // Pick a band count that divides the axis into ROUND numbers. A fixed 8 bands
@@ -160,11 +177,27 @@ foreach ($pcKeys as $i => $k) {
         <?php else: ?><span class="pchart-arrow off" aria-hidden="true">&rsaquo;</span><?php endif; ?>
     </div>
 
-    <div class="pchart-legend">
+    <div class="pchart-legend<?= $pcStack ? ' stacked' : '' ?>">
+        <?php if ($pcStack && is_callable($pcMetricUrl)): ?>
+        <div class="pchart-metric" role="group" aria-label="Chart metric">
+            <a class="<?= $pcMetric === 'pkr' ? 'on' : '' ?>" href="<?= htmlspecialchars($pcMetricUrl('pkr')) ?>">PKR earned</a>
+            <a class="<?= $pcMetric === 'pat' ? 'on' : '' ?>" href="<?= htmlspecialchars($pcMetricUrl('pat')) ?>">Patients</a>
+        </div>
+        <?php else: ?>
         <span class="pchart-unit"><?= htmlspecialchars($pcUnit) ?></span>
+        <?php endif; ?>
+        <?php if ($pcStack): ?>
+        <span class="pchart-keys">
+            <?php foreach ($pcStack as $sg): ?>
+            <span class="pchart-key<?= !empty($sg['off']) ? ' off' : '' ?>"><i class="sq" style="background:linear-gradient(135deg,<?= htmlspecialchars($sg['a']) ?>,<?= htmlspecialchars($sg['b']) ?>)"></i><?= htmlspecialchars($sg['label']) ?><?= !empty($sg['legend']) ? ' ' . htmlspecialchars($sg['legend']) : '' ?></span>
+            <?php endforeach; ?>
+            <?php if ($pcPaired): ?><span class="pchart-key"><i class="tick"></i><?= htmlspecialchars($pcSeriesLbl2) ?></span><?php endif; ?>
+        </span>
+        <?php else: ?>
         <span class="pchart-key"><i></i><?= htmlspecialchars($pcSeriesLbl) ?></span>
         <?php if ($pcPaired): ?>
         <span class="pchart-key alt"><i></i><?= htmlspecialchars($pcSeriesLbl2) ?></span>
+        <?php endif; ?>
         <?php endif; ?>
     </div>
 
@@ -176,7 +209,13 @@ foreach ($pcKeys as $i => $k) {
                 <stop offset="0%"   stop-color="var(--primary-accent)" stop-opacity="1"/>
                 <stop offset="100%" stop-color="var(--primary-accent)" stop-opacity=".18"/>
             </linearGradient>
-            <?php if ($pcPaired): ?>
+            <?php if ($pcStack): foreach ($pcStack as $sg): ?>
+            <linearGradient id="pcS_<?= htmlspecialchars($sg['key']) ?>" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%"   stop-color="<?= htmlspecialchars($sg['a']) ?>"/>
+                <stop offset="100%" stop-color="<?= htmlspecialchars($sg['b']) ?>"/>
+            </linearGradient>
+            <?php endforeach; endif; ?>
+            <?php if ($pcPairedBars): ?>
             <!-- Previous period: same gradient shape, muted, so the current
                  year stays the figure the eye lands on first. -->
             <linearGradient id="pcFill2" x1="0" y1="0" x2="0" y2="1">
@@ -206,7 +245,7 @@ foreach ($pcKeys as $i => $k) {
             $h = $pcYFor(0) - $y;
             $rx = $pcBarW > 8 ? 3 : 1.5;
 
-            if ($pcPaired) {
+            if ($pcPairedBars) {
                 // Current bar sits left of centre, previous right, the pair
                 // centred in the slot so month 1 has two bars, month 2 two, …
                 $pairW = 2 * $pcBarW + $pcGap;
@@ -220,18 +259,37 @@ foreach ($pcKeys as $i => $k) {
             } else {
                 $x = $slotX + ($pcSlot - $pcBarW) / 2;
                 $tip = $pcTipFmt($lab, $v);
+                if ($pcStack && $pcPaired) {
+                    $v2 = (float) ($pcBuckets2[$k] ?? 0);
+                    $tip .= "\n" . $pcSeriesLbl2 . ': ' . number_format($v2) . ' ' . $pcUnit;
+                }
             }
         ?>
         <g class="pchart-b">
             <title><?= htmlspecialchars($tip) ?></title>
             <!-- full-height hit area so hovering an empty slot still reads its tooltip -->
             <rect x="<?= round($slotX, 1) ?>" y="<?= $pcPadT ?>" width="<?= round($pcSlot, 1) ?>" height="<?= $pcPlotH ?>" fill="transparent"/>
-            <?php if ($pcPaired && $v2 > 0): ?>
+            <?php if ($pcPairedBars && $v2 > 0): ?>
             <rect class="pchart-fill" x="<?= round($x2, 1) ?>" y="<?= round($y2, 1) ?>"
                   width="<?= round($pcBarW, 1) ?>" height="<?= round(max(1.5, $h2), 1) ?>"
                   rx="<?= $rx ?>" fill="url(#pcFill2)"/>
             <?php endif; ?>
-            <?php if ($v > 0): ?>
+            <?php if ($pcStack): ?>
+            <?php $segBase = $pcYFor(0);
+                  foreach ($pcStack as $sg):
+                      $sv = (float) ($sg['vals'][$k] ?? 0);
+                      if ($sv <= 0) { continue; }
+                      $sh = ($pcAxisMax > 0 ? $sv / $pcAxisMax : 0) * $pcPlotH;
+                      $sgap = $sh > 6 ? 1.5 : 0;   // hairline gap between segments, only when tall enough to spare it ?>
+            <rect class="pchart-fill" x="<?= round($x, 1) ?>" y="<?= round($segBase - $sh + $sgap / 2, 1) ?>"
+                  width="<?= round($pcBarW, 1) ?>" height="<?= round(max(1.5, $sh - $sgap), 1) ?>"
+                  rx="<?= min(4, round($pcBarW / 2, 1)) ?>" fill="url(#pcS_<?= htmlspecialchars($sg['key']) ?>)"/>
+            <?php $segBase -= $sh; endforeach; ?>
+            <?php if ($pcPaired && $v2 > 0): $ty = round($pcYFor($v2), 1); ?>
+            <line x1="<?= round($x - 4, 1) ?>" x2="<?= round($x + $pcBarW + 4, 1) ?>" y1="<?= $ty ?>" y2="<?= $ty ?>"
+                  stroke="var(--text)" stroke-width="1.6" stroke-dasharray="3 2"/>
+            <?php endif; ?>
+            <?php elseif ($v > 0): ?>
             <rect class="pchart-fill" x="<?= round($x, 1) ?>" y="<?= round($y, 1) ?>"
                   width="<?= round($pcBarW, 1) ?>" height="<?= round(max(1.5, $h), 1) ?>"
                   rx="<?= $rx ?>" fill="url(#pcFill)"/>
