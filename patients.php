@@ -149,20 +149,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'revisit
     $feeStmt->execute([$ctid, $did]);
     $feeRow = $feeStmt->fetch();
     if (!$feeRow) { echo json_encode(['error' => 'Invalid consultation type.']); exit; }
-    $quote = revisit_consultation_fee($pdo, $pid, $did, $ctid, (float) $feeRow['fee']);
+    $quote = consultation_quote($pdo, $pid, $did, $ctid, (float) $feeRow['fee']);
     $quote['full_fee'] = (float) $feeRow['fee'];
-
-    // Patient discount category stacks ON TOP of the revisit price so the panel
-    // quotes what will actually be billed. Overriding to full fee still keeps
-    // the category discount (it's the patient's standing entitlement — only the
-    // follow-up portion is overridable), which the JS mirrors.
-    $cat = empty($quote['cross_doctor']) ? patient_discount_category($pdo, $pid) : null;   // cross-doctor 50%: no stacking
-    if ($cat) {
-        $quote['category_name'] = $cat['name'];
-        $quote['category_pct'] = (float) $cat['consultation_pct'];
-        $quote['discount_pct'] = stack_discount_pct((float) $quote['discount_pct'], (float) $cat['consultation_pct']);
-        $quote['fee'] = round($quote['full_fee'] * (1 - $quote['discount_pct'] / 100), 2);
-    }
+    // Priced here too so the "charge full fee" tick shows what will really be billed.
+    $quote['override'] = consultation_quote($pdo, $pid, $did, $ctid, (float) $feeRow['fee'], true);
     echo json_encode($quote);
     exit;
 }
@@ -766,37 +756,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'regis
         $error = $dayLock;
     } else {
         $fullFee = (float) $ctRow['fee'];
-        $quote = revisit_consultation_fee($pdo, $patientId, $doctorId, $consultTypeId, $fullFee);
-
-        $noStack = !empty($quote['cross_doctor']);   // other-doctor 50%: NO discounts stack
-
-        // Receptionist override: charge full instead of the proposed follow-up rate.
-        if ($override) {
-            $quote = ['fee' => $fullFee, 'discount_pct' => 0.0, 'fee_type' => 'FULL',
-                      'reason' => 'Reception override to full fee', 'anchor_visit_id' => null];
-        }
-
-        // Patient discount category stacks ON TOP of the (possibly overridden)
-        // revisit price. The override only cancels the follow-up portion — the
-        // category discount is the patient's standing entitlement and survives.
-        // Snapshot the rate used so later rate edits never rewrite this visit,
-        // and month-end reporting can attribute the discount to its category.
-        $cat = $noStack ? null : patient_discount_category($pdo, $patientId);
-        $categoryPct = $cat ? (float) $cat['consultation_pct'] : 0.0;
-        $categoryId = $cat ? (int) $cat['id'] : null;
-        $categoryAmount = 0.0;
-        if ($categoryPct > 0) {
-            $beforeCategory = (float) $quote['fee'];   // price after revisit/override step
-            $quote['discount_pct'] = stack_discount_pct((float) $quote['discount_pct'], $categoryPct);
-            $quote['fee'] = round($fullFee * (1 - $quote['discount_pct'] / 100), 2);
-            // Exact rupees the category step saved — snapshotted for month-end
-            // reporting (no derivation math, exact even at 100% free).
-            $categoryAmount = round($beforeCategory - $quote['fee'], 2);
-            // A category-only discount is still a clean FULL anchor for the
-            // revisit window (it's automatic policy, not ad-hoc pricing) — so
-            // discounted regular patients keep qualifying for follow-up rates.
-            // Follow-up fee types are left as the engine set them.
-        }
+        // Follow-up rate, discount category and override are all priced in one
+        // place — the same function the on-screen quote uses. The category rate is
+        // snapshotted so later rate edits never rewrite this visit. A category-only
+        // discount is still a clean FULL anchor for the revisit window.
+        $quote = consultation_quote($pdo, $patientId, $doctorId, $consultTypeId, $fullFee, (bool) $override);
+        $categoryId = $quote['category_id'];
+        $categoryPct = (float) $quote['category_pct'];
+        $categoryAmount = (float) $quote['category_amount'];
 
         try {
             $pdo->beginTransaction();
@@ -815,7 +782,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'regis
             $insertVisit->execute([
                 $tokenNo, $tokenSession, $patientId, $doctorId, $consultTypeId, $fullFee, $discountPct, $discountBy,
                 $paymentMode, $_SESSION['user_id'], $quote['fee_type'], $quote['anchor_visit_id'] ?? null, $override ? 1 : 0,
-                $categoryPct > 0 ? $categoryId : null, $categoryPct, $categoryAmount,
+                $categoryId, $categoryPct, $categoryAmount,
             ]);
             $visitId = (int) $pdo->lastInsertId();
 
@@ -823,10 +790,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'regis
             consume_booking($pdo, (int) ($_POST['booking_id'] ?? 0), $visitId);
 
             $billId = create_bill_for_visit(
-                $pdo, $visitId, $ctRow['label'], $fullFee, $discountPct, (int) $_SESSION['user_id'], $paymentMode
+                $pdo, $visitId, $ctRow['label'], $fullFee, $discountPct, (int) $_SESSION['user_id'], $paymentMode, (float) $quote['fee']
             );
 
-            audit_log($pdo, 'followup_registered', "Follow-up visit #$visitId for patient #$patientId ({$patient['mrn']}), {$quote['fee_type']} ({$quote['reason']}), token #$tokenNo" . ($categoryPct > 0 ? ", {$cat['name']} category discount {$categoryPct}% (total {$discountPct}%)" : ''), $_SESSION['user_id']);
+            audit_log($pdo, 'followup_registered', "Follow-up visit #$visitId for patient #$patientId ({$patient['mrn']}), {$quote['fee_type']} ({$quote['reason']}), token #$tokenNo" . ($categoryId !== null ? ", {$quote['category_note']} applied (total {$discountPct}%)" : ''), $_SESSION['user_id']);
 
             $billRow = $pdo->prepare('SELECT invoice_number, paid_amount FROM bills WHERE id = ?');
             $billRow->execute([$billId]);
@@ -834,9 +801,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'regis
             log_shift_event($pdo, 'INVOICE', 'OPD', $patientId, $doctorId,
                 (float) ($billRow['paid_amount'] ?? 0), 'bill', $billId, $billRow['invoice_number'] ?? null);
             if ($discountPct > 0) {
-                log_shift_event($pdo, 'DISCOUNT', 'OPD', $patientId, $doctorId, -round($fullFee * $discountPct / 100, 2),
+                log_shift_event($pdo, 'DISCOUNT', 'OPD', $patientId, $doctorId, -round($fullFee - (float) $quote['fee'], 2),
                     'bill', $billId, $billRow['invoice_number'] ?? null, 'paid',
-                    "{$discountPct}% discount ({$quote['fee_type']} revisit" . ($categoryPct > 0 ? " + category" : '') . ")");
+                    "{$discountPct}% discount ({$quote['fee_type']} revisit" . ($categoryId !== null ? " + category" : '') . ")");
             }
 
             $pdo->commit();
@@ -2118,7 +2085,7 @@ document.getElementById('bgNoBtn').addEventListener('click', () => {
 // Yes or No — silently dismissing is exactly the mistake this popup prevents.
 </script>
 <script>
-let fuFullFee = 0, fuQuoteFee = 0, fuCatPct = 0, fuCatName = '', fuQuoteLabel = '', fuQuoteType = '';
+let fuQuoted = null;   // last server quote, with its override variant
 function openFollowup(pid, name, mrn, lastDoctorId) {
     document.getElementById('fuPatientId').value = pid;
     document.getElementById('fuName').textContent = name + '  ·  ' + mrn;
@@ -2127,6 +2094,7 @@ function openFollowup(pid, name, mrn, lastDoctorId) {
     document.getElementById('fuFee').textContent = '—';
     document.getElementById('fuTag').style.display = 'none';
     document.getElementById('fuOverride').checked = false;
+    fuQuoted = null;
     document.getElementById('fuSubmit').disabled = true;
     document.getElementById('fuBookingId').value = '';
     document.getElementById('fuBookingDismissed').value = '';
@@ -2200,30 +2168,25 @@ function fuQuote() {
     fetch('patients.php?action=revisit_quote&patient_id=' + pid + '&doctor_id=' + did + '&consult_type_id=' + ctid)
         .then(r => r.json())
         .then(q => {
-            fuFullFee = q.full_fee; fuQuoteFee = q.fee;
-            fuCatPct = q.category_pct || 0; fuCatName = q.category_name || '';
-            fuQuoteLabel = q.label || ''; fuQuoteType = q.fee_type || '';
-            renderQuote(q.fee, q.label, q.fee_type);
+            fuQuoted = q;
+            fuApplyOverride();
             document.getElementById('fuSubmit').disabled = false;
         });
 }
-function renderQuote(fee, label, feeType) {
-    document.getElementById('fuFee').textContent = 'Rs ' + Math.round(fee);
+function renderQuote(q) {
+    document.getElementById('fuFee').textContent = 'Rs ' + Math.round(q.fee);
     const tag = document.getElementById('fuTag');
-    // The patient's standing category discount always shows alongside any follow-up rate.
+    // The patient's category always shows alongside any follow-up rate.
     const parts = [];
-    if (feeType && feeType !== 'FULL' && label) { parts.push(label); }
-    if (fuCatPct > 0) { parts.push(fuCatName + ' −' + fuCatPct + '%'); }
+    if (q.fee_type !== 'FULL' && q.label) { parts.push(q.label); }
+    if (q.category_note) { parts.push(q.category_note); }
     if (parts.length) { tag.textContent = parts.join(' + '); tag.style.display = 'inline-block'; }
     else { tag.style.display = 'none'; }
 }
 function fuApplyOverride() {
-    if (document.getElementById('fuOverride').checked) {
-        // Override cancels only the follow-up rate — the category discount is
-        // the patient's standing entitlement and still applies (matches server).
-        const fee = fuFullFee * (1 - fuCatPct / 100);
-        renderQuote(fee, 'Full fee (override)', 'FULL');
-    } else { renderQuote(fuQuoteFee, fuQuoteLabel, fuQuoteType); }
+    // Both prices come from the server; nothing is recalculated here.
+    if (!fuQuoted) { return; }
+    renderQuote(document.getElementById('fuOverride').checked ? fuQuoted.override : fuQuoted);
 }
 
 // ---------------- Register-only (backfill, no visit/invoice) ----------------

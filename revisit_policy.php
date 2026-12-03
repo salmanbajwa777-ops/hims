@@ -5,6 +5,8 @@
  * One row of rates: how long the free window is, when follow-up pricing stops
  * altogether, and the discount for each tier. Changes affect FUTURE visits only —
  * every visit snapshots the discount it was billed at.
+ *
+ * Below it: typed rupee prices per discount category (consultation_quote()).
  */
 require_once __DIR__ . '/config/guard_admin.php';
 require_once __DIR__ . '/config/billing.php';
@@ -33,6 +35,57 @@ if ($tableReady && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ??
     }
 }
 
+// ---- Category prices (sql/add_category_consult_prices.sql) ----
+$priceCols = ['base_fee', 'full_price', 'first_price', 'repeat_price', 'late_price', 'other_price'];
+$pricesReady = true;
+try { $pdo->query('SELECT 1 FROM category_consult_prices LIMIT 1'); } catch (Throwable $e) { $pricesReady = false; }
+$categories = [];
+try { $categories = $pdo->query('SELECT id, name FROM discount_categories WHERE is_active = 1 ORDER BY name')->fetchAll(); } catch (Throwable $e) {}
+$typed = null;   // re-shown after a validation error so nothing has to be retyped
+
+if ($pricesReady && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_prices') {
+    $typed = [];
+    $save = [];
+    $clear = [];
+    foreach ($categories as $c) {
+        $cid = (int) $c['id'];
+        $vals = [];
+        foreach ($priceCols as $col) { $vals[$col] = trim((string) ($_POST[$col][$cid] ?? '')); }
+        $typed[$cid] = $vals;
+        if ($vals['base_fee'] === '') { $clear[] = $cid; continue; }   // blank fee = percentages only
+        foreach ($vals as $v) {
+            if (!ctype_digit($v) || (int) $v > (int) $vals['base_fee'] || (int) $vals['base_fee'] < 1) {
+                $error = $c['name'] . ': fill all five prices with whole rupees, none above the fee. Nothing was saved.';
+                break 2;
+            }
+        }
+        $save[$cid] = array_map('intval', array_values($vals));
+    }
+    if (!$error) {
+        $pdo->beginTransaction();
+        $del = $pdo->prepare('DELETE FROM category_consult_prices WHERE category_id = ?');
+        foreach ($clear as $cid) { $del->execute([$cid]); }
+        $put = $pdo->prepare('
+            REPLACE INTO category_consult_prices (category_id, base_fee, full_price, first_price, repeat_price, late_price, other_price, updated_by_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ');
+        $log = [];
+        foreach ($save as $cid => $v) {
+            $put->execute(array_merge([$cid], $v, [$_SESSION['user_id']]));
+            $log[] = "#$cid " . implode('/', $v);
+        }
+        $pdo->commit();
+        audit_log($pdo, 'category_prices_saved', 'Category consultation prices (fee/full/1st/repeat/late/other): ' . ($log ? implode(', ', $log) : 'none'), $_SESSION['user_id']);
+        $success = 'Saved. New prices apply to future visits only.';
+        $typed = null;
+    }
+}
+
+$prices = [];
+if ($pricesReady) {
+    foreach ($pdo->query('SELECT * FROM category_consult_prices')->fetchAll() as $row) { $prices[(int) $row['category_id']] = $row; }
+}
+
 $pol = revisit_policy($pdo);
 $crossReady = revisit_has_cross_type($pdo);
 $dis = $tableReady ? '' : 'disabled';
@@ -44,6 +97,7 @@ $headExtra = <<<CSS
 .pol-grid label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 5px; }
 .pol-grid input { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; font: inherit; font-size: 13.5px; background: var(--bg); }
 .pol-grid .hint { font-size: 11.5px; color: var(--text-muted); margin-top: 4px; }
+.price-table input { width: 84px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 12.5px; background: var(--bg); text-align: right; }
 .note-box { font-size: 12.5px; color: var(--text-secondary); background: var(--primary-light); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; line-height: 1.6; }
 </style>
 CSS;
@@ -70,7 +124,8 @@ require __DIR__ . '/partials/sidebar.php';
             <div class="note-box">
                 The window is counted from the patient's last <b>full-fee</b> visit with the same doctor and consultation type.
                 A patient who paid in full to one doctor and, inside the free window, sees a <b>different</b> doctor pays the
-                "other-doctor" rate of that doctor's fee — no category or other discount stacks on it.
+                "other-doctor" rate of that doctor's fee — no category or other discount stacks on it,
+                but if the patient's category price is lower they pay that instead.
                 Discounts are percentages <i>off</i> (100 = free). Past visits keep the price they were billed at.
             </div>
 
@@ -101,6 +156,36 @@ require __DIR__ . '/partials/sidebar.php';
                     <div style="display:flex;justify-content:flex-end;margin-top:16px;"><button type="submit" class="btn">Save pricing</button></div>
                     <?php endif; ?>
                 </form>
+            </div>
+
+            <div class="card">
+                <div class="section-title">Category prices (Rs)</div>
+                <div class="section-sub">Type the amount the patient pays. A row applies only when the doctor's fee equals "For fee"; other fees use the category percentage. Leave "For fee" blank to use percentages only.</div>
+                <?php if (!$pricesReady): ?>
+                    <div class="alert error">Run <b>sql/add_category_consult_prices.sql</b> in phpMyAdmin first.</div>
+                <?php elseif (!$categories): ?>
+                    <div class="muted">No active discount categories.</div>
+                <?php else: ?>
+                <form method="POST" action="revisit_policy.php">
+                    <input type="hidden" name="action" value="save_prices">
+                    <div style="overflow-x:auto;">
+                    <table class="price-table">
+                        <thead><tr><th>Category</th><th>For fee</th><th>Full</th><th>1st follow-up</th><th>Repeat</th><th>Late</th><th>Other doctor</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($categories as $c): $cid = (int) $c['id']; ?>
+                            <tr>
+                                <td><?= htmlspecialchars($c['name']) ?></td>
+                                <?php foreach ($priceCols as $col): ?>
+                                <td><input type="number" min="0" step="1" name="<?= $col ?>[<?= $cid ?>]" value="<?= htmlspecialchars((string) ($typed[$cid][$col] ?? $prices[$cid][$col] ?? '')) ?>" aria-label="<?= htmlspecialchars($c['name'] . ' ' . str_replace('_', ' ', $col)) ?>"></td>
+                                <?php endforeach; ?>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    </div>
+                    <div style="display:flex;justify-content:flex-end;margin-top:16px;"><button type="submit" class="btn">Save prices</button></div>
+                </form>
+                <?php endif; ?>
             </div>
         </div>
     </div>

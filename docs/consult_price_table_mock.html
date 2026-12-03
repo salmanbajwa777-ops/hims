@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mock: Follow-up Pricing page</title>
+<style>
+body { font-family: system-ui, sans-serif; background: #e9ecec; color: #06141b; margin: 0; padding: 24px; }
+.card { background: #fff; border: 1px solid #c9cfcf; border-radius: 14px; padding: 18px; max-width: 900px; margin: 0 auto; }
+h2 { font-size: 15px; margin: 0 0 4px; }
+p { font-size: 12.5px; color: #4a5c6a; margin: 0 0 14px; line-height: 1.6; }
+.wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e1e4e4; white-space: nowrap; }
+input { width: 82px; padding: 7px 9px; border: 1px solid #c9cfcf; border-radius: 8px; text-align: right; font: inherit; }
+.card + .card { margin-top: 16px; }
+h1 { font-size: 19px; max-width: 936px; margin: 0 auto 4px; }
+.sub { max-width: 936px; margin: 0 auto 16px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.grid label { display: block; font-size: 11.5px; font-weight: 600; color: #4a5c6a; margin-bottom: 5px; }
+.grid input { width: 100%; box-sizing: border-box; text-align: left; }
+.foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+button { background: #4a5c6a; color: #fff; border: 0; border-radius: 10px; padding: 9px 16px; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Follow-up Pricing</h1>
+<p class="sub">How returning patients are charged</p>
+<div class="card">
+  <h2>Follow-up rates</h2>
+  <p>Existing settings, shown with the new values.</p>
+  <div class="grid">
+    <div><label>Free window (days)</label><input value="5"></div>
+    <div><label>Follow-up limit (days)</label><input value="15"></div>
+    <div><label>1st follow-up, % off</label><input value="100"></div>
+    <div><label>Repeat follow-up, % off</label><input value="60"></div>
+    <div><label>Late follow-up, % off</label><input value="40"></div>
+    <div><label>Other-doctor, % off</label><input value="60"></div>
+  </div>
+  <div class="foot"><button type="button">Save pricing</button></div>
+</div>
+<div class="card">
+  <h2>Category prices (Rs) &mdash; NEW</h2>
+  <p>Type the amount the patient pays.
+     A row applies only when the doctor's fee equals "For fee"; other fees use the category percentage.
+     Leave "For fee" blank to use percentages only.</p>
+  <div class="wrap">
+  <table>
+    <thead><tr><th>Category</th><th>For fee</th><th>Full</th><th>1st follow-up</th><th>Repeat</th><th>Late</th><th>Other doctor</th></tr></thead>
+    <tbody>
+      <tr><td>CHARITY 75</td><td><input value="2500"></td><td><input value="600"></td><td><input value="0"></td><td><input value="250"></td><td><input value="350"></td><td><input value="600"></td></tr>
+      <tr><td>F25</td><td><input value="2500"></td><td><input value="1800"></td><td><input value="0"></td><td><input value="750"></td><td><input value="1000"></td><td><input value="1000"></td></tr>
+      <tr><td>F75</td><td><input value="2500"></td><td><input value="600"></td><td><input value="0"></td><td><input value="250"></td><td><input value="350"></td><td><input value="600"></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="foot"><button type="button">Save prices</button></div>
+</div>
+</body>
+</html>

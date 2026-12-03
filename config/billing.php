@@ -110,7 +110,8 @@ function create_bill_for_visit(
     float $fee,
     float $discountPct,
     int $userId,
-    ?string $visitPaymentMode = null
+    ?string $visitPaymentMode = null,
+    ?float $netFee = null   // exact price when the caller already has it (typed category prices)
 ): int {
     $invoiceNumber = generate_invoice_number($pdo);
 
@@ -119,7 +120,9 @@ function create_bill_for_visit(
     // though no money moved.
     $paymentMethod = $visitPaymentMode === 'CASH' ? 'cash' : ($visitPaymentMode === 'DIGITAL' ? 'card' : null);
 
-    $consultFee = round($fee * (1 - ($discountPct / 100)), 2);
+    // A 2-decimal percentage can't carry every rupee price on every fee, so a
+    // caller-supplied price wins over re-deriving it from the percentage.
+    $consultFee = $netFee !== null ? round($netFee, 2) : round($fee * (1 - ($discountPct / 100)), 2);
     // A zero net fee is a waived (free) visit — settled but off the cash tally.
     $status = $consultFee > 0 ? 'paid' : 'waived';
 
@@ -635,6 +638,74 @@ function revisit_consultation_fee(PDO $pdo, int $patientId, int $doctorId, int $
         'reason' => 'Follow-up (day ' . ($pol['free_days'] + 1) . '–' . $pol['max_days'] . ', ' . revisit_pay_label($d) . ')',
         'anchor_visit_id' => (int) $anchor['id'], 'days_since' => $days, 'label' => revisit_pay_label($d),
     ];
+}
+
+// Typed rupee prices for a category (sql/add_category_consult_prices.sql), or null
+// when none are set — including before the migration has run.
+function category_consult_prices(PDO $pdo, int $categoryId): ?array {
+    try {
+        $st = $pdo->prepare('SELECT base_fee, full_price, first_price, repeat_price, late_price, other_price
+                             FROM category_consult_prices WHERE category_id = ?');
+        $st->execute([$categoryId]);
+        return $st->fetch() ?: null;
+    } catch (Throwable $e) { return null; }
+}
+
+// The final price of a returning patient's consultation: follow-up engine first,
+// then the patient's discount category. The live quote and the save both call this,
+// so the screen and the invoice cannot disagree.
+//   - Typed category prices apply when $fullFee equals the row's base_fee;
+//     otherwise the category percentage stacks on the follow-up price.
+//   - Other-doctor visit: the LOWER of the other-doctor rate and the category's
+//     price. The two never stack.
+//   - $override ("charge full fee"): the category's full price.
+// Returns revisit_consultation_fee()'s keys plus category_id, category_name,
+// category_pct, category_amount (rupees the category saved) and category_note.
+function consultation_quote(PDO $pdo, int $patientId, int $doctorId, int $consultTypeId, float $fullFee, bool $override = false): array {
+    $quote = revisit_consultation_fee($pdo, $patientId, $doctorId, $consultTypeId, $fullFee);
+    $cross = !$override && !empty($quote['cross_doctor']);
+    if ($override) {
+        $quote = ['fee' => round($fullFee, 2), 'discount_pct' => 0.0, 'fee_type' => 'FULL',
+                  'reason' => 'Reception override to full fee', 'anchor_visit_id' => null,
+                  'days_since' => null, 'label' => 'Full fee (override)'];
+    }
+    $quote += ['category_id' => null, 'category_name' => '', 'category_pct' => 0.0,
+               'category_amount' => 0.0, 'category_note' => ''];
+
+    $cat = patient_discount_category($pdo, $patientId);
+    if (!$cat) { return $quote; }
+
+    $pct = (float) $cat['consultation_pct'];
+    $row = category_consult_prices($pdo, (int) $cat['id']);
+    if ($row && abs((float) $row['base_fee'] - $fullFee) >= 0.005) { $row = null; }
+
+    $before = (float) $quote['fee'];   // price without the category
+    if ($cross) {
+        $price = min($before, $row ? (float) $row['other_price'] : round($fullFee * (1 - $pct / 100), 2));
+        if ($price >= $before) { return $quote; }   // other-doctor rate is already cheaper
+        $quote['discount_pct'] = round((1 - $price / $fullFee) * 100, 2);
+        $quote['label'] = 'Category price (lower than other-doctor rate)';
+        $quote['reason'] .= '; category price is lower and applies instead';
+    } elseif ($row) {
+        $column = ['FREE_FOLLOWUP' => 'first_price', 'HALF_FOLLOWUP' => 'repeat_price',
+                   'THREE_QUARTER_FOLLOWUP' => 'late_price'][$quote['fee_type']] ?? 'full_price';
+        $price = (float) $row[$column];
+        $quote['discount_pct'] = $fullFee > 0 ? round((1 - $price / $fullFee) * 100, 2) : 0.0;
+    } elseif ($pct > 0) {
+        $quote['discount_pct'] = stack_discount_pct((float) $quote['discount_pct'], $pct);
+        $price = round($fullFee * (1 - $quote['discount_pct'] / 100), 2);
+    } else {
+        return $quote;   // category gives nothing on consultations
+    }
+
+    $quote['fee'] = $price;
+    $quote['category_id'] = (int) $cat['id'];
+    $quote['category_name'] = $cat['name'];
+    $quote['category_pct'] = $pct;
+    $quote['category_amount'] = round(max(0, $before - $price), 2);
+    $quote['category_note'] = $row ? $cat['name'] . ' price'
+        : $cat['name'] . ' −' . rtrim(rtrim(number_format($pct, 2, '.', ''), '0'), '.') . '%';
+    return $quote;
 }
 
 // ============================================================================
