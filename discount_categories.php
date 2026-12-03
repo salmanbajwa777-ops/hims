@@ -137,7 +137,7 @@ require __DIR__ . '/partials/sidebar.php';
                 Rates are locked onto each invoice when it's raised — editing them here affects future bills only.
                 Consultation discounts stack on top of follow-up pricing; on admission bills each area — room stay,
                 ER services and procedures — discounts at its own rate. 100% = fully free (a zero-payable invoice is still raised).
-                The printed slip shows a generic "Discount" line — category names never appear on paper.
+                The printed slip shows a generic "Courtesy Discount" line — category names never appear on paper.
             </div>
 
             <!-- Add a category -->

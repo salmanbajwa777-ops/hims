@@ -212,7 +212,7 @@ require_once __DIR__ . '/../config/payment_methods.php';
         <div class="note">
             Consultation fees are billed separately at each visit and do not form part of this account.
             <?php if ((float) $account['discount_pct'] > 0): ?>
-            A <?= number_format((float) $account['discount_pct'], 2) ?>% discount has been applied to the treatment fees above.
+            A <?= number_format((float) $account['discount_pct'], 2) ?>% courtesy discount has been applied to the treatment fees above.
             <?php endif; ?>
             <?php if ($account['status'] === 'CANCELLED'): ?>
             This account was cancelled on <?= date('d/m/Y', strtotime($account['cancelled_at'])) ?> and no further

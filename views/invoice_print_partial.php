@@ -281,13 +281,13 @@ $pageSize = $isA4 ? 'A4' : 'A5';
 
         <table class="fee-table">
             <colgroup>
-                <col style="width:40%"><col style="width:20%"><col style="width:18%"><col style="width:22%">
+                <col style="width:36%"><col style="width:18%"><col style="width:24%"><col style="width:22%">
             </colgroup>
             <thead>
                 <tr>
                     <th>Checkup/Procedure</th>
                     <th>Fee (Rs)</th>
-                    <th>Discount</th>
+                    <th><?= $discountAmount > 0 ? 'Courtesy Discount' : 'Discount' ?></th>
                     <th>Net Total (Rs)</th>
                 </tr>
             </thead>

@@ -176,7 +176,7 @@ if (($bill['status'] ?? '') === 'waived' || $grandTotal <= 0) {
                 <?php endforeach; ?>
                 <?php if ($discountAmount > 0): ?>
                 <tr class="sub"><td class="desc" colspan="3">Subtotal</td><td class="num"><?= number_format($subtotal, 0) ?></td></tr>
-                <tr class="sub"><td class="desc" colspan="3">Discount</td><td class="num">− <?= number_format($discountAmount, 0) ?></td></tr>
+                <tr class="sub"><td class="desc" colspan="3">Courtesy Discount</td><td class="num">− <?= number_format($discountAmount, 0) ?></td></tr>
                 <?php endif; ?>
                 <tr class="total"><td class="desc" colspan="3">TOTAL PAID</td><td class="num"><?= number_format($grandTotal, 0) ?></td></tr>
             </tbody>

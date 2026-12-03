@@ -144,7 +144,7 @@ table.items tr.grp td { background: #f0f0ec; font-weight: 700; font-size: 10px; 
     <div class="tot">
         <div class="r"><span>Subtotal</span><span>Rs <?= number_format((float) $bill['subtotal']) ?></span></div>
         <?php if ($discount > 0.009): ?>
-        <div class="r"><span>Discount</span><span>&minus; Rs <?= number_format($discount) ?></span></div>
+        <div class="r"><span>Courtesy Discount</span><span>&minus; Rs <?= number_format($discount) ?></span></div>
         <?php endif; ?>
         <div class="r grand"><span>Grand Total</span><span>Rs <?= number_format((float) $bill['grand_total']) ?></span></div>
         <?php if ($advApplied > 0.009): ?>
