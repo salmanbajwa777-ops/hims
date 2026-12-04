@@ -137,7 +137,7 @@ $queueStmt = $pdo->prepare("
     SELECT v.id AS visit_id, v.token_no, v.token_session, v.consult_status, v.started_at, v.created_at,
            v.patient_id,
            p.name AS patient_name, p.gender, p.dob, p.mrn,
-           t.label AS type_label, v.consultation_fee_type,
+           t.label AS type_label, v.consultation_fee_type, v.discount_category_id,
            a.id AS admission_id, a.admission_type,
            b.id AS bill_id, b.status AS bill_status, b.paid_amount
     FROM visits v
@@ -286,6 +286,7 @@ $headExtra = <<<CSS
 .q-tag-admit { background: var(--neutral-bg); color: var(--neutral); border-color: var(--border-strong); }
 .q-tag-free { background: var(--ok-bg); color: var(--ok); border-color: #34C759; }
 .q-tag-revisit { background: var(--warn-bg); color: var(--warn); border-color: #FF9500; }
+.q-tag-discount { background: #fff; border: 1px dashed var(--text-secondary); }
 .q-tag-note { background: var(--primary-light); color: var(--primary); border-color: #34C759; }
 .q-tag-part-refund { background: var(--warn-bg); color: var(--warn); border-color: #FF9500; }
 .q-tag-refunded { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
@@ -470,6 +471,9 @@ require __DIR__ . '/partials/head.php';
                             if (isset($feeBadges[$v['consultation_fee_type'] ?? ''])):
                                 [$badgeText, $badgeClass] = $feeBadges[$v['consultation_fee_type']];
                             ?><span class="q-tag <?= $badgeClass ?>"><?= $badgeText ?></span><?php endif; ?>
+                            <?php // Saved on the visit only when a category changed its price.
+                                  // Never name the category: families can see this screen. ?>
+                            <?php if (!empty($v['discount_category_id'])): ?><span class="q-tag q-tag-discount">Courtesy discount</span><?php endif; ?>
                             <?php if ($hasNote): ?><span class="q-tag q-tag-note">Note</span><?php endif; ?>
                             <?php
                             // Shown whether or not this user may issue refunds: money
