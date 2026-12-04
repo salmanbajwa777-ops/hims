@@ -13,7 +13,9 @@
  *   my_queue.php — THIS: today's patients and nothing else. No earnings, no
  *                 revenue bars, no revisit-rate cards. A doctor working through
  *                 a queue should not be looking at money, and the console's
- *                 right rail is exactly what gets in the way on a phone.
+ *                 right rail is exactly what gets in the way on a phone. The one
+ *                 exception is the refund tag on a row whose bill had money
+ *                 returned.
  *
  * It is full-width (no right rail) so each row has room for the clinical
  * actions — Start/Finish, Note, History, Admit — rather than competing with a
@@ -285,6 +287,8 @@ $headExtra = <<<CSS
 .q-tag-free { background: var(--ok-bg); color: var(--ok); border-color: #34C759; }
 .q-tag-revisit { background: var(--warn-bg); color: var(--warn); border-color: #FF9500; }
 .q-tag-note { background: var(--primary-light); color: var(--primary); border-color: #34C759; }
+.q-tag-part-refund { background: var(--warn-bg); color: var(--warn); border-color: #FF9500; }
+.q-tag-refunded { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
 
 /* ---- Equal cells, flush edge ----
    The reported "chaotic alignment" was buttons sizing to their own text, so
@@ -467,13 +471,24 @@ require __DIR__ . '/partials/head.php';
                                 [$badgeText, $badgeClass] = $feeBadges[$v['consultation_fee_type']];
                             ?><span class="q-tag <?= $badgeClass ?>"><?= $badgeText ?></span><?php endif; ?>
                             <?php if ($hasNote): ?><span class="q-tag q-tag-note">Note</span><?php endif; ?>
+                            <?php
+                            // Shown whether or not this user may issue refunds: money
+                            // going back is a fact about the visit. refunded_total()
+                            // already leaves out voided refunds.
+                            $refunded = !empty($v['bill_id']) ? refunded_total($pdo, (int) $v['bill_id']) : 0.0;
+                            if ($refunded > 0):
+                                if ($refunded < (float) $v['paid_amount']): ?>
+                                <span class="q-tag q-tag-part-refund">Refunded Rs <?= number_format($refunded) ?> of <?= number_format((float) $v['paid_amount']) ?></span>
+                            <?php else: ?>
+                                <span class="q-tag q-tag-refunded">Refunded Rs <?= number_format($refunded) ?></span>
+                            <?php endif; endif; ?>
                             <?php // Refund lives up here, away from the action row, as a quiet
                                   // link. It used to be a full-size clay button next to Admit and
                                   // was tapped by mistake. Hidden once the bill is fully refunded,
                                   // so a settled row offers no dead action. refund.php is itself
                                   // the confirmation step. ?>
                             <?php if ($canDoctorRefund && !empty($v['bill_id']) && $v['bill_status'] === 'paid'
-                                      && refunded_total($pdo, (int) $v['bill_id']) < (float) $v['paid_amount']): ?>
+                                      && $refunded < (float) $v['paid_amount']): ?>
                                 <a class="q-refund-link" href="refund.php?bill_id=<?= (int) $v['bill_id'] ?>">Refund</a>
                             <?php endif; ?>
                         </div>
