@@ -563,6 +563,15 @@ require __DIR__ . '/partials/sidebar.php';
             <?php if (isset($_GET['paid'])): ?><div class="alert success">Payment recorded — patient discharged. The invoice is opening in a new tab.</div><?php endif; ?>
             <?php if (isset($_GET['wroteoff'])): ?><div class="alert success">Write-off approved — patient discharged. The invoice is opening in a new tab.</div><?php endif; ?>
             <?php if (isset($_GET['pending_writeoff'])): ?><div class="alert error">Partial payment recorded. Admin/manager must approve the write-off below before this closes.</div><?php endif; ?>
+            <?php
+            // Online / Card money taken (full or part): ask for the screenshot.
+            // proof_box() prints nothing for cash or before payment.
+            if (!empty($bill['id']) && !empty($bill['paid_at']) && is_file(__DIR__ . '/partials/proof_box.php')) {
+                require_once __DIR__ . '/partials/proof_box.php';
+                $proofHtml = proof_box($pdo, 'admission_bill', (int) $bill['id']);
+                if ($proofHtml !== '') { echo '<div class="card" style="max-width:640px;margin-bottom:16px;">' . $proofHtml . '</div>'; }
+            }
+            ?>
 
             <div class="card">
                 <div class="bill-head">

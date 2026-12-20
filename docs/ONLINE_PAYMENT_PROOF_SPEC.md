@@ -2,7 +2,14 @@
 
 **Status:** LOCKED 2026-12-20 (owner: D1–D6, expense bills, E1 yes, E2 yes, keep every picture 1 week).
 
-**Step 1 BUILT 2026-12-20, uncommitted, not deployed** (Consultation + Procedure + Expenses). Mock approved.
+**Step 1 LIVE 2026-12-20** (commit 183568e: Consultation + Procedure + Expenses). Mock approved.
+
+**Step 2 BUILT 2026-12-20, uncommitted** (ER + Short stay). No SQL needed (the ENUM already holds er_bill and admission_bill).
+- er_bill.php: Online → screenshot page (`?proof=ID`), print pops in a new tab; cash unchanged.
+- admission_discharge.php: screenshot box under the alerts whenever money was taken Online — full payment, part payment (bill stays 'finalized' waiting for the write-off) and left-before-treatment with money collected. Amount to approve = money taken (`paid_amount`), not the bill total.
+- Tested on MariaDB 11.8: 23 checks pass (rows, cash/waived/voided/draft excluded, part payment counted, upload/approve rules, missing list, box rendering).
+
+**Step 1 detail:**
 - New: `sql/add_proof_images.sql` (owner runs on live; tested twice on MariaDB 11.8, safe to re-run), `config/online_proofs.php`, `partials/proof_box.php`, `partials/proof_banner.php`, `assets/js/proof-upload.js`, `online_approvals.php`, `my_uploads.php`, `proof_upload.php`, `proof_image.php`, `cron/proof_sweep.php` (owner registers hourly in hPanel).
 - Changed: patients.php + checkout.php (box after an Online payment), procedure_bill.php (Online → screenshot page, print pops in a new tab; cash unchanged), expenses.php (bill photo / No bill on the form, chips on rows), approve_expense.php (bill on the emailed link), shift_closing.php (missing warning), dashboard.php + receptionist.php (banners), partials/sidebar.php (Approvals, My uploads), assets/app.css.
 - Tested on MariaDB 11.8 in Docker: 46 rule checks pass; pages render with no PHP warnings; upload, picture access (uploader / other staff / approver / email token / signed out), approve, undo, reject, expense approve/reject, expense post with photo / bad photo / No bill, cron sweep + reminder all checked.

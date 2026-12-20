@@ -32,11 +32,11 @@ const PROOF_KEEP_DAYS = 7;        // owner D3: every picture kept 1 week from up
 const PROOF_WARN_DAYS = 5;        // from day 5: "deleted in 2 days"
 
 /**
- * Payment streams switched on. Build step 1 (owner D6): Consultation + Procedure.
- * Step 2 adds er_bill + admission_bill, step 3 the rest — each needs its entry
- * in proof_payment_sql() as well.
+ * Payment streams switched on (owner D6). Step 1: Consultation + Procedure.
+ * Step 2: ER + Short stay. Step 3 adds the rest — each needs its entry in
+ * proof_payment_sql() as well.
  */
-const PROOF_PAYMENT_TYPES = ['bill', 'procedure_bill'];
+const PROOF_PAYMENT_TYPES = ['bill', 'procedure_bill', 'er_bill', 'admission_bill'];
 
 const PROOF_TYPE_LABEL = [
     'bill'           => 'Consultation',
@@ -120,6 +120,32 @@ function proof_payment_sql(string $type): ?string
                           FROM procedure_bill_items i WHERE i.procedure_bill_id = pb.id) AS detail
                   FROM procedure_bills pb
                   JOIN patients p ON p.id = pb.patient_id) x";
+        case 'er_bill':
+            return "SELECT * FROM (
+                SELECT eb.id AS src_id, eb.invoice_number AS number, eb.paid_amount AS amount,
+                       eb.payment_method AS method, COALESCE(eb.paid_by_id, eb.created_by_id) AS taken_by,
+                       eb.paid_at AS taken_at, (eb.voided_at IS NOT NULL) AS voided, eb.status,
+                       p.name AS patient_name, p.mrn,
+                       (SELECT GROUP_CONCAT(i.description ORDER BY i.id SEPARATOR ', ')
+                          FROM er_bill_items i WHERE i.er_bill_id = eb.id) AS detail
+                  FROM er_bills eb
+                  JOIN patients p ON p.id = eb.patient_id) x";
+        case 'admission_bill':
+            // A part payment leaves the bill 'finalized' (write-off waiting), but the
+            // money was taken: paid_at is stamped then, so it counts as paid here.
+            return "SELECT * FROM (
+                SELECT ab.id AS src_id, ab.invoice_number AS number, ab.paid_amount AS amount,
+                       ab.payment_method AS method, COALESCE(ab.paid_by_id, ab.finalized_by_id) AS taken_by,
+                       ab.paid_at AS taken_at, (ab.voided_at IS NOT NULL) AS voided,
+                       CASE WHEN ab.status IN ('paid','finalized') AND ab.paid_at IS NOT NULL
+                            THEN 'paid' ELSE ab.status END AS status,
+                       p.name AS patient_name, p.mrn,
+                       CONCAT('Short stay', COALESCE(CONCAT(' · ', COALESCE(du.name, a.admitting_doctor_manual)), '')) AS detail
+                  FROM admission_bills ab
+                  JOIN admissions a ON a.id = ab.admission_id
+                  JOIN visits v     ON v.id = a.visit_id
+                  JOIN patients p   ON p.id = v.patient_id
+                  LEFT JOIN users du ON du.id = a.admitting_doctor_id) x";
     }
     return null;
 }
