@@ -2,13 +2,14 @@
 /**
  * Admin daily summary email — one email each evening to the admin alert address.
  *
- * Register on Hostinger (hPanel → Advanced → Cron Jobs), daily at 21:00 PKT:
- *   /usr/bin/php /home/u402528120/public_html/hims/cron/daily_summary.php
+ * Register on Hostinger (hPanel → Advanced → Cron Jobs), daily at 21:00 PKT = 0 16 * * * (the cron server runs on UTC):
+ *   /usr/bin/php /home/u402528120/domains/babymedics.com/public_html/hims/cron/daily_summary.php
  * In hPanel's PHP-mode form the /usr/bin/php and /home/u402528120/ parts are
- * pre-filled, so the box only takes:  public_html/hims/cron/daily_summary.php
- * (Path verified against File Manager 2026-07-24 — hims sits DIRECTLY under
- * public_html; there is no domains/babymedics.com/ segment despite hims
- * being served from the hims.babymedics.com subdomain.)
+ * pre-filled, so the box only takes:
+ *   domains/babymedics.com/public_html/hims/cron/daily_summary.php
+ * (hPanel's File Manager shows "public_html" relative to the babymedics.com
+ * site, which hides the domains/babymedics.com/ part. The cron server runs on
+ * UTC, so schedule PKT minus 5 hours. Checked in hPanel 2026-12-20.)
  *
  * Also runnable from the browser as a one-off test:
  *   https://hims.babymedics.com/cron/daily_summary.php?key=hims-daily-2026

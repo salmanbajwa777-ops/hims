@@ -9,9 +9,13 @@
  *      No email when nothing is waiting. proof_reminder_runs makes it once a day.
  *
  * Register on Hostinger (hPanel → Advanced → Cron Jobs), HOURLY:
- *   /usr/bin/php /home/u402528120/public_html/hims/cron/proof_sweep.php
+ *   /usr/bin/php /home/u402528120/domains/babymedics.com/public_html/hims/cron/proof_sweep.php
  * In hPanel's PHP-mode form the /usr/bin/php and /home/u402528120/ parts are
- * pre-filled, so the box only takes:  public_html/hims/cron/proof_sweep.php
+ * pre-filled, so the box only takes:
+ *   domains/babymedics.com/public_html/hims/cron/proof_sweep.php
+ * (hPanel's File Manager shows "public_html" relative to the babymedics.com
+ * site, which hides the domains/babymedics.com/ part. The cron server runs on
+ * UTC, so schedule PKT minus 5 hours. Checked in hPanel 2026-12-20.)
  * Manual run from a browser (same key as the other crons):
  *   https://hims.babymedics.com/cron/proof_sweep.php?key=…
  */

@@ -2929,9 +2929,14 @@ plus a row builder for procedures. **Neither migration exists.**
 
 > **⚠️ Void reversal is also pending** — voiding a bill does not retract its sheet row.
 
-**Cron paths must be `public_html/hims/cron/`** — verified against File Manager: `hims`
-sits **directly** under `public_html`, with no `domains/babymedics.com/` segment despite
-being served from the subdomain.
+**Cron paths must be `/home/u402528120/domains/babymedics.com/public_html/hims/cron/`**
+(in hPanel's PHP form: `domains/babymedics.com/public_html/hims/cron/<file>.php`). File
+Manager shows `public_html` relative to the babymedics.com site, which hides the
+`domains/babymedics.com/` part. The older `public_html/hims/cron/` path made every HIMS
+cron fail with "Could not open input file" (found and fixed in hPanel 2026-12-20).
+
+**The cron server runs on UTC.** hPanel's schedule is UTC, while its "Last run" shows
+local time. Schedule PKT minus 5 hours.
 
 ---
 
@@ -2939,11 +2944,15 @@ being served from the subdomain.
 
 | Script | Schedule | Registration |
 |---|---|---|
-| `cron/daily_summary.php` | daily **21:00** PKT | ✅ **registered and verified running** |
-| `cron/mark_no_show.php` | daily **22:00** PKT | ⚠️ unverified |
-| `cron/sheet_retry.php` | hourly | ⚠️ unverified |
+| `cron/daily_summary.php` | daily **21:00** PKT (`0 16 * * *` UTC) | ✅ registered 2026-12-20 |
+| `cron/mark_no_show.php` | daily **22:00** PKT (`0 17 * * *` UTC) | ✅ registered 2026-12-20 |
+| `cron/sheet_retry.php` | hourly (`0 * * * *`) | ✅ registered 2026-12-20 |
+| `cron/materialize_doctor_timings.php` | daily **00:05** PKT (`5 19 * * *` UTC) | ✅ registered 2026-12-20 |
+| `cron/proof_sweep.php` | hourly (`5 * * * *`) | ✅ registered and run 2026-12-20 |
 
-All three share the same auth shape: **CLI runs freely; browser runs need `?key=`**
+Before 2026-12-20 all of these used the wrong path and failed on every run.
+
+All of them share the same auth shape: **CLI runs freely; browser runs need `?key=`**
 (default `hims-daily-2026`, overridable in `config/mail.php`).
 
 **`daily_summary.php` does two jobs**, and the ordering matters:

@@ -20,13 +20,16 @@
  * — reception can still override it, and the audit trail still shows whether
  * a human ever actually looked at today's hours.
  *
- * Register on Hostinger (hPanel → Advanced → Cron Jobs), daily at 00:05 PKT
+ * Register on Hostinger (hPanel → Advanced → Cron Jobs), daily at 00:05 PKT = 5 19 * * * UTC
  * (just after midnight, so today's date is materialized before the first
  * patient of the day walks in):
- *   /usr/bin/php /home/u402528120/public_html/hims/cron/materialize_doctor_timings.php
+ *   /usr/bin/php /home/u402528120/domains/babymedics.com/public_html/hims/cron/materialize_doctor_timings.php
  * In hPanel's PHP-mode form the /usr/bin/php and /home/u402528120/ parts are
  * pre-filled, so the box only takes:
- *   public_html/hims/cron/materialize_doctor_timings.php
+ *   domains/babymedics.com/public_html/hims/cron/materialize_doctor_timings.php
+ * (hPanel's File Manager shows "public_html" relative to the babymedics.com
+ * site, which hides the domains/babymedics.com/ part. The cron server runs on
+ * UTC, so schedule PKT minus 5 hours. Checked in hPanel 2026-12-20.)
  *
  * Also runnable from the browser as a one-off test:
  *   https://hims.babymedics.com/cron/materialize_doctor_timings.php?key=hims-daily-2026
