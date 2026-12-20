@@ -414,6 +414,24 @@ require __DIR__ . '/partials/sidebar.php';
             <?php if (isset($_GET['admitted'])): ?><div class="alert success">Patient admitted to In-Door.</div><?php endif; ?>
             <?php if ($flash): ?><div class="alert success"><?= htmlspecialchars($flash) ?></div><?php endif; ?>
             <?php if ($err): ?><div class="alert error"><?= htmlspecialchars($err) ?></div><?php endif; ?>
+            <?php
+            // Advance just taken: find it by receipt on THIS stay, then the box.
+            $proofAdvId = 0;
+            if ($newAdv !== '' && ipd_advances_ready($pdo)) {
+                $paQ = $pdo->prepare('SELECT id FROM ipd_advances WHERE receipt_number = ? AND admission_id = ?');
+                $paQ->execute([$newAdv, $admissionId]);
+                $proofAdvId = (int) $paQ->fetchColumn();
+            }
+            ?>
+            <?php
+            // Online / Card money taken: ask for the screenshot (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+            // proof_box() prints nothing for cash or when nothing was collected.
+            if ($proofAdvId > 0 && is_file(__DIR__ . '/partials/proof_box.php')) {
+                require_once __DIR__ . '/partials/proof_box.php';
+                $proofHtml = proof_box($pdo, 'ipd_advance', $proofAdvId);
+                if ($proofHtml !== '') { echo '<div class="card" style="max-width:640px;margin-bottom:16px;">' . $proofHtml . '</div>'; }
+            }
+            ?>
 
             <?php
             /* Treatment-sheet prompt + unmissable "not signed yet" banner.

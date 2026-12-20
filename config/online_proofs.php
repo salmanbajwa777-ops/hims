@@ -33,10 +33,11 @@ const PROOF_WARN_DAYS = 5;        // from day 5: "deleted in 2 days"
 
 /**
  * Payment streams switched on (owner D6). Step 1: Consultation + Procedure.
- * Step 2: ER + Short stay. Step 3 adds the rest — each needs its entry in
- * proof_payment_sql() as well.
+ * Step 2: ER + Short stay. Step 3: Dental, IPD advance, IPD bill. Each has its
+ * entry in proof_payment_sql().
  */
-const PROOF_PAYMENT_TYPES = ['bill', 'procedure_bill', 'er_bill', 'admission_bill'];
+const PROOF_PAYMENT_TYPES = ['bill', 'procedure_bill', 'er_bill', 'admission_bill',
+                              'dental_payment', 'ipd_advance', 'ipd_bill'];
 
 const PROOF_TYPE_LABEL = [
     'bill'           => 'Consultation',
@@ -97,7 +98,7 @@ function proof_since(PDO $pdo): string
 // ---------------------------------------------------------------------------
 
 /** SELECT for one payment stream. $where is appended; it may use alias x. */
-function proof_payment_sql(string $type): ?string
+function proof_payment_sql(string $type, ?PDO $pdo = null): ?string
 {
     switch ($type) {
         case 'bill':
@@ -146,6 +147,44 @@ function proof_payment_sql(string $type): ?string
                   JOIN visits v     ON v.id = a.visit_id
                   JOIN patients p   ON p.id = v.patient_id
                   LEFT JOIN users du ON du.id = a.admitting_doctor_id) x";
+        case 'dental_payment':
+            return "SELECT * FROM (
+                SELECT dp.id AS src_id, dp.receipt_number AS number, dp.amount,
+                       dp.payment_method AS method, COALESCE(dp.paid_by_id, dp.created_by_id) AS taken_by,
+                       dp.paid_at AS taken_at, (dp.voided_at IS NOT NULL OR dp.status = 'voided') AS voided, dp.status,
+                       p.name AS patient_name, p.mrn, CONCAT('Dental · ', da.title) AS detail
+                  FROM dental_procedure_payments dp
+                  JOIN dental_procedure_accounts da ON da.id = dp.account_id
+                  JOIN patients p ON p.id = da.patient_id) x";
+        case 'ipd_advance':
+            // Money in only: a REFUND row (advance handed back) never needs a screenshot.
+            return "SELECT * FROM (
+                SELECT ad.id AS src_id, ad.receipt_number AS number, ad.amount,
+                       ad.payment_method AS method, COALESCE(ad.paid_by_id, ad.received_by_id) AS taken_by,
+                       COALESCE(ad.paid_at, ad.created_at) AS taken_at, (ad.voided_at IS NOT NULL) AS voided,
+                       IF(ad.direction = 'PAYMENT', 'paid', 'refund') AS status,
+                       p.name AS patient_name, p.mrn,
+                       CONCAT('IPD advance', COALESCE(CONCAT(' · ', ad.note), '')) AS detail
+                  FROM ipd_advances ad
+                  JOIN ipd_admissions ia ON ia.id = ad.admission_id
+                  JOIN visits v   ON v.id = ia.visit_id
+                  JOIN patients p ON p.id = v.patient_id) x";
+        case 'ipd_bill':
+            // paid_amount = money taken at discharge + advances applied. Only the
+            // money taken at discharge is in this payment (each advance has its own
+            // screenshot), so net advance_applied off, exactly as the cash tally does.
+            $amt = ($pdo && column_exists($pdo, 'ipd_bills', 'advance_applied'))
+                ? 'COALESCE(ib.paid_amount, 0) - COALESCE(ib.advance_applied, 0)'
+                : 'ib.paid_amount';
+            return "SELECT * FROM (
+                SELECT ib.id AS src_id, ib.invoice_number AS number, $amt AS amount,
+                       ib.payment_method AS method, COALESCE(ib.paid_by_id, ib.finalized_by_id) AS taken_by,
+                       ib.paid_at AS taken_at, (ib.voided_at IS NOT NULL) AS voided, ib.status,
+                       p.name AS patient_name, p.mrn, 'IPD final bill' AS detail
+                  FROM ipd_bills ib
+                  JOIN ipd_admissions ia ON ia.id = ib.admission_id
+                  JOIN visits v   ON v.id = ia.visit_id
+                  JOIN patients p ON p.id = v.patient_id) x";
     }
     return null;
 }
@@ -182,7 +221,7 @@ function proof_decorate(PDO $pdo, string $type, array $rows): array
 function proof_source_row(PDO $pdo, string $type, int $id): ?array
 {
     if (!proof_is_type($type) || $id <= 0) { return null; }
-    $sql = $type === 'expense' ? PROOF_EXPENSE_SQL : proof_payment_sql($type);
+    $sql = $type === 'expense' ? PROOF_EXPENSE_SQL : proof_payment_sql($type, $pdo);
     $st = $pdo->prepare($sql . ' WHERE x.src_id = ?');
     $st->execute([$id]);
     $row = $st->fetch();
@@ -204,7 +243,7 @@ function proof_payments_between(PDO $pdo, string $from, string $to, ?int $takenB
 {
     $out = [];
     foreach (PROOF_PAYMENT_TYPES as $type) {
-        $sql = proof_payment_sql($type) . " WHERE x.status = 'paid' AND x.method IS NOT NULL AND x.method <> 'cash'
+        $sql = proof_payment_sql($type, $pdo) . " WHERE x.status = 'paid' AND x.method IS NOT NULL AND x.method <> 'cash'
                    AND x.voided = 0 AND x.amount > 0 AND x.taken_at >= ? AND x.taken_at < ?";
         $args = [$from, $to];
         if ($takenBy !== null) { $sql .= ' AND x.taken_by = ?'; $args[] = $takenBy; }

@@ -350,6 +350,15 @@ require __DIR__ . '/partials/sidebar.php';
             </div>
 
             <?php if (isset($_GET['settled'])): ?><div class="alert success">Bill settled and patient discharged.</div><?php endif; ?>
+            <?php
+            // Online / Card money taken: ask for the screenshot (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+            // proof_box() prints nothing for cash or when nothing was collected.
+            if (!empty($bill['id']) && !empty($bill['paid_at']) && is_file(__DIR__ . '/partials/proof_box.php')) {
+                require_once __DIR__ . '/partials/proof_box.php';
+                $proofHtml = proof_box($pdo, 'ipd_bill', (int) $bill['id']);
+                if ($proofHtml !== '') { echo '<div class="card" style="max-width:640px;margin-bottom:16px;">' . $proofHtml . '</div>'; }
+            }
+            ?>
             <?php if (($rf = trim($_GET['return_failed'] ?? '')) !== ''): ?>
             <div class="alert error">The bill was settled and the patient discharged, but the advance return could NOT be recorded: <?= htmlspecialchars($rf) ?> Hand the money back and record it manually, or ask an admin.</div>
             <?php endif; ?>

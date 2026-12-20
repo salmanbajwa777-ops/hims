@@ -4,7 +4,13 @@
 
 **Step 1 LIVE 2026-12-20** (commit 183568e: Consultation + Procedure + Expenses). Mock approved.
 
-**Step 2 BUILT 2026-12-20, uncommitted** (ER + Short stay). No SQL needed (the ENUM already holds er_bill and admission_bill).
+**Step 3 BUILT 2026-12-20, uncommitted** (Dental, IPD advance, IPD bill). No SQL needed.
+- dental_account.php: Online → screenshot box on the account (`?proof=ID`), receipt pops in a new tab; cash unchanged.
+- ipd_admission.php: box after an advance is taken (looked up by receipt on this stay). REFUND rows (advance handed back) never need one.
+- ipd_discharge.php: box once settled. Amount to approve = money taken at discharge = `paid_amount − advance_applied` (same netting as the cash tally); a bill fully covered by advances needs no screenshot.
+- Tested on MariaDB 11.8: 23 checks pass; step 2's 23 re-run and pass.
+
+**Step 2 LIVE 2026-12-20** (commit 86814ca: ER + Short stay). No SQL needed (the ENUM already holds er_bill and admission_bill).
 - er_bill.php: Online → screenshot page (`?proof=ID`), print pops in a new tab; cash unchanged.
 - admission_discharge.php: screenshot box under the alerts whenever money was taken Online — full payment, part payment (bill stays 'finalized' waiting for the write-off) and left-before-treatment with money collected. Amount to approve = money taken (`paid_amount`), not the bill total.
 - Tested on MariaDB 11.8: 23 checks pass (rows, cash/waived/voided/draft excluded, part payment counted, upload/approve rules, missing list, box rendering).

@@ -273,6 +273,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'take_
                 $pdo->commit();
                 // Straight to the receipt, mirroring how every other bill in the
                 // app settles: take the money, hand over the paper.
+                // Online / Card: land on the account with the screenshot box and pop
+                // the receipt in a new tab (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+                if ($method !== 'cash' && is_file(__DIR__ . '/config/online_proofs.php')) {
+                    require_once __DIR__ . '/config/online_proofs.php';
+                    if (proofs_ready($pdo)) {
+                        header('Location: dental_account.php?id=' . $accountId . '&proof=' . $payId);
+                        exit;
+                    }
+                }
                 header('Location: dental_account.php?id=' . $accountId . '&print_receipt=' . $payId);
                 exit;
             } catch (PDOException $e) {
@@ -454,6 +463,29 @@ require __DIR__ . '/partials/sidebar.php';
 
             <?php if ($error): ?><div class="alert error"><?= htmlspecialchars($error) ?></div><?php endif; ?>
             <?php if ($success): ?><div class="alert success"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+
+            <?php
+            // Just saved as Online / Card: print in a new tab, ask for the screenshot here.
+            $proofPayId = (int) ($_GET['proof'] ?? 0);
+            if ($proofPayId > 0):
+                require_once __DIR__ . '/partials/proof_box.php';
+                $dpNo = $pdo->prepare('SELECT receipt_number, amount FROM dental_procedure_payments WHERE id = ? AND account_id = ?');
+                $dpNo->execute([$proofPayId, $accountId]);
+                $dpRow = $dpNo->fetch();
+                if ($dpRow):
+            ?>
+            <div class="card" style="max-width:640px;margin-bottom:16px;">
+                <div class="alert success" style="margin:0;">Paid · Rs <?= number_format((float) $dpRow['amount']) ?> · Online / Card · <?= htmlspecialchars($dpRow['receipt_number']) ?></div>
+                <?= proof_box($pdo, 'dental_payment', $proofPayId) ?>
+                <div style="display:flex;gap:10px;">
+                    <a class="btn secondary" id="dentalPrintLink" href="dental_account.php?id=<?= $accountId ?>&print_receipt=<?= $proofPayId ?>" target="_blank" rel="noopener">Print receipt</a>
+                </div>
+            </div>
+            <script>
+            // Pop the receipt automatically. A blocked popup still leaves the button.
+            window.addEventListener('load', function () { window.open(document.getElementById('dentalPrintLink').href, '_blank'); });
+            </script>
+            <?php endif; endif; ?>
 
             <?php if ($account['status'] === 'CANCELLED'): ?>
             <div class="frozen">
