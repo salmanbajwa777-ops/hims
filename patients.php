@@ -2277,6 +2277,10 @@ if ($followupVisit && !$successVisit) { $successVisit = $followupVisit; }
             <div class="num"><?= htmlspecialchars($successVisit['token_code']) ?></div>
             <div class="label">Queue Token</div>
         </div>
+        <?php /* Online / Card registration: ask for the payment screenshot here
+                 (docs/ONLINE_PAYMENT_PROOF_SPEC.md). Renders nothing for cash. */
+              require_once __DIR__ . '/partials/proof_box.php';
+              echo proof_box($pdo, 'bill', (int) $successVisit['bill_id']); ?>
         <div class="form-footer" style="justify-content:center; gap:10px; box-shadow:none; border-top:none; background:transparent;">
             <a href="patients.php" class="btn secondary">Back to Patients</a>
             <a href="checkout.php?print=1&amp;bill_id=<?= (int) $successVisit['bill_id'] ?>" target="_blank" rel="noopener" class="btn" id="invoiceLink">Print Invoice</a>

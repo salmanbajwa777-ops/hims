@@ -35,6 +35,15 @@ $navActive  = $navActive ?? '';
 $sbBaseRole = $_SESSION['base_role'] ?? '';
 $sbIsAdmin  = $sbBaseRole === 'ADMIN';
 
+// My uploads label: "My uploads (2 rejected)" when pictures wait for a new one.
+// One indexed COUNT; tolerates the proof migration not having run.
+$sbMyUploadsLabel = 'My uploads';
+if (!$sbIsAdmin && isset($pdo) && $pdo instanceof PDO && is_file(__DIR__ . '/../config/online_proofs.php')) {
+    require_once __DIR__ . '/../config/online_proofs.php';
+    $sbRejN = proof_rejected_waiting_count($pdo, (int) ($_SESSION['user_id'] ?? 0));
+    if ($sbRejN > 0) { $sbMyUploadsLabel .= ' (' . $sbRejN . ' rejected)'; }
+}
+
 // ---- DOCTOR delegation -----------------------------------------------------
 // A doctor must NEVER land in the reception/admin nav: their world is the
 // clinical sidebar (My Console / My Queue / Find Patient / My Schedule /
@@ -157,6 +166,10 @@ $sbGroups = [
             // bills. Admin + manager only (ADMISSION_APPROVE_WRITEOFF, already seeded).
             ['slug' => 'admission_approvals', 'label' => 'Bill Approvals', 'icon' => 'receipt', 'href' => 'admission_approvals.php',
              'perm' => 'ADMISSION_APPROVE_WRITEOFF'],
+            // Online payment screenshots + expense bills, side by side
+            // (docs/ONLINE_PAYMENT_PROOF_SPEC.md). Admin + manager.
+            ['slug' => 'online_approvals', 'label' => 'Online & Expense Approvals', 'icon' => 'receipt', 'href' => 'online_approvals.php',
+             'perm' => 'ONLINE_PAYMENT_APPROVE'],
             ['slug' => 'ipd',        'label' => 'In-Door (IPD)',   'icon' => 'bed',      'href' => 'ipd_admissions.php',
              'perm' => 'IPD_VIEW_WARD'],
             ['slug' => 'bookings',    'label' => 'Bookings',        'icon' => 'calendar', 'href' => 'bookings.php',
@@ -174,6 +187,10 @@ $sbGroups = [
             ['slug' => 'expenses',    'label' => 'Expenses',        'icon' => 'wallet',   'href' => 'expenses.php',
              'perm' => 'FINANCIAL_POST_EXPENSES', 'notAdmin' => true],
             ['slug' => 'shift_closing', 'label' => 'Day Closing',   'icon' => 'clock',    'href' => 'shift_closing.php',
+             'perm' => 'RECEPTION_CLOSE_DAY', 'notAdmin' => true],
+            // Own online payment screenshots + expense bills; the label carries
+            // the count of rejected pictures waiting for a new one.
+            ['slug' => 'my_uploads', 'label' => $sbMyUploadsLabel, 'icon' => 'receipt', 'href' => 'my_uploads.php',
              'perm' => 'RECEPTION_CLOSE_DAY', 'notAdmin' => true],
             // Today's own invoice/discount/refund/discharge activity — the
             // staff-facing sibling of the admin Visit Log below. 'notAdmin'

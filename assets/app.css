@@ -1073,3 +1073,36 @@ html[data-view="mobile"] .pchart-foot .pcf { flex-direction: row; justify-conten
 .pchart-key i.tick { width: 14px; height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--text); }
 .sum-grid.sum-grid-4 { grid-template-columns: repeat(4, 1fr); }
 @media (max-width: 760px) { .sum-grid.sum-grid-4 { grid-template-columns: 1fr 1fr; } }
+
+/* ---- Online payment screenshots + expense bills (docs/ONLINE_PAYMENT_PROOF_SPEC.md) ---- */
+.proof-box { border: 2px dashed var(--border-strong); border-radius: 12px; padding: 14px; margin: 14px 0; text-align: left; }
+.proof-box.is-done { border-style: solid; border-color: var(--ok); }
+.proof-ask, .proof-done { display: flex; gap: 14px; align-items: center; }
+.proof-icon { font-size: 28px; }
+.proof-body { flex: 1; min-width: 0; }
+.proof-sub { font-size: var(--fs-meta); color: var(--text-muted); margin: 3px 0 8px; line-height: 1.45; }
+.proof-btns { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.proof-later { font-size: var(--fs-btn-sm); font-weight: 600; color: var(--info); }
+.proof-nobill { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 500; }
+.proof-nobill input { width: auto; }
+.proof-done img, .proof-preview { width: 64px; height: 92px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border-strong); background: #fff; }
+.proof-preview { display: block; margin-top: 10px; }
+.proof-preview[hidden], .proof-done[hidden], .proof-ask[hidden] { display: none; }
+.proof-gone { width: 64px; height: 92px; border-radius: 8px; border: 1px dashed var(--border-strong); display: grid; place-items: center; text-align: center; font-size: 10.5px; color: var(--text-muted); }
+.proof-ok { color: var(--ok); }
+.proof-bad { color: var(--danger); }
+.proof-msg { font-size: var(--fs-meta); margin-top: 8px; }
+.proof-msg:empty { display: none; }
+.proof-msg.ok { color: var(--ok); }
+.proof-msg.warn { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 6px 10px; }
+.proof-msg.bad { color: var(--danger); background: var(--danger-bg); border-radius: 8px; padding: 6px 10px; }
+.proof-chip-ok, .proof-chip-n, .proof-chip-bad, .proof-chip-warn { font-size: 11px; font-weight: 700; border-radius: 20px; padding: 2px 9px; white-space: nowrap; display: inline-block; text-decoration: none; }
+.proof-chip-ok { background: var(--ok-bg); color: var(--ok); }
+.proof-chip-n { background: var(--card-alt); color: var(--primary); }
+.proof-chip-bad { background: var(--danger-bg); color: var(--danger); }
+.proof-chip-warn { background: var(--warn-bg); color: var(--warn); }
+.proof-banner { border-radius: 12px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; margin-bottom: 14px; line-height: 1.45; }
+.proof-banner.warn { background: var(--warn-bg); color: var(--warn); }
+.proof-banner.bad { background: var(--danger-bg); color: var(--danger); }
+.proof-banner .grow { flex: 1; }
+.proof-banner .btn { white-space: nowrap; }

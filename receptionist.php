@@ -398,6 +398,9 @@ require __DIR__ . '/partials/sidebar.php';
 
         <div class="content">
 
+            <?php // Screenshots / bills: approvals waiting, or own picture rejected (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+            if (is_file(__DIR__ . '/partials/proof_banner.php')) { require_once __DIR__ . '/partials/proof_banner.php'; echo proof_home_banners($pdo); } ?>
+
             <?php if ($admitError): ?><div class="alert error"><?= htmlspecialchars($admitError) ?></div><?php endif; ?>
             <?php if (isset($_GET['admitted'])): ?><div class="alert success">Patient admitted — stay is now open.</div>
             <?php if (!empty($admitNotice)): ?><div class="alert" style="background:#FAE3BC;border:1px solid #FAE3BC;color:#933B00;"><?= htmlspecialchars($admitNotice) ?></div><?php endif; ?>

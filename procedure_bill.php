@@ -414,6 +414,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'raise
                 try { notify_procedure_discount($pdo, $procBillId); } catch (Throwable $e) { /* ignore */ }
             }
 
+            // Online / Card: land on this page with the screenshot box and pop the
+            // print in a new tab (docs/ONLINE_PAYMENT_PROOF_SPEC.md). Cash prints
+            // straight away, exactly as before.
+            if ($paymentMethod !== 'cash' && $status === 'paid' && is_file(__DIR__ . '/config/online_proofs.php')) {
+                require_once __DIR__ . '/config/online_proofs.php';
+                if (proofs_ready($pdo)) {
+                    header('Location: procedure_bill.php?proof=' . $procBillId);
+                    exit;
+                }
+            }
             header('Location: procedure_bill.php?print=1&procedure_bill_id=' . $procBillId);
             exit;
         } catch (Exception $e) {
@@ -608,6 +618,30 @@ require __DIR__ . '/partials/sidebar.php';
 
             <?php if ($error): ?><div class="alert error"><?= htmlspecialchars($error) ?></div><?php endif; ?>
             <?php if ($success): ?><div class="alert success"><?= htmlspecialchars($success) ?></div><?php endif; ?>
+
+            <?php
+            // Just saved as Online / Card: print in a new tab, ask for the screenshot here.
+            $proofBillId = (int) ($_GET['proof'] ?? 0);
+            if ($proofBillId > 0):
+                require_once __DIR__ . '/partials/proof_box.php';
+                $pbNo = $pdo->prepare('SELECT invoice_number, grand_total FROM procedure_bills WHERE id = ?');
+                $pbNo->execute([$proofBillId]);
+                $pbRow = $pbNo->fetch();
+                if ($pbRow):
+            ?>
+            <div class="card" style="max-width:640px;margin-bottom:16px;">
+                <div class="alert success" style="margin:0;">Paid · Rs <?= number_format((float) $pbRow['grand_total']) ?> · Online / Card · <?= htmlspecialchars($pbRow['invoice_number']) ?></div>
+                <?= proof_box($pdo, 'procedure_bill', $proofBillId) ?>
+                <div style="display:flex;gap:10px;">
+                    <a class="btn secondary" id="procPrintLink" href="procedure_bill.php?print=1&procedure_bill_id=<?= $proofBillId ?>" target="_blank" rel="noopener">Print receipt</a>
+                    <a class="btn secondary" href="procedure_bill.php">Next patient</a>
+                </div>
+            </div>
+            <script>
+            // Pop the receipt automatically. A blocked popup still leaves the button.
+            window.addEventListener('load', function () { window.open(document.getElementById('procPrintLink').href, '_blank'); });
+            </script>
+            <?php endif; endif; ?>
 
             <div class="er-shell">
 

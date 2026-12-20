@@ -454,6 +454,12 @@ require __DIR__ . '/partials/sidebar.php';
                         <?php endif; ?>
                     <?php endif; ?>
                 </div>
+                <?php if ($activeBill['status'] === 'paid') {
+                    // Online / Card: the payment screenshot (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+                    // Renders nothing for cash, a voided bill, or someone other than the taker.
+                    require_once __DIR__ . '/partials/proof_box.php';
+                    echo proof_box($pdo, 'bill', (int) $activeBill['id']);
+                } ?>
             </div>
             <?php endif; ?>
         </div>

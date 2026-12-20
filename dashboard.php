@@ -636,6 +636,8 @@ require __DIR__ . '/partials/sidebar.php';
                 <h1><?= $greeting ?>, <?= htmlspecialchars($user['name']) ?></h1>
                 <span class="welcome-date"><?= date('l, d/m/Y') ?></span>
             </div>
+            <?php // Screenshots / bills: approvals waiting, or own picture rejected (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+            if (is_file(__DIR__ . '/partials/proof_banner.php')) { require_once __DIR__ . '/partials/proof_banner.php'; echo proof_home_banners($pdo); } ?>
 
             <!-- Revenue + Snapshot -->
             <div class="row-2">

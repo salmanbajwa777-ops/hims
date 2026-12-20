@@ -112,6 +112,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'post_
     // — rent included — is a running-month cost keyed off expense_date.
     $periodMonth = trim($_POST['period_month'] ?? '');   // 'YYYY-MM' from <input type=month>
 
+    // Bill photo (docs/ONLINE_PAYMENT_PROOF_SPEC.md): shrunk in the browser into
+    // proof_data (a data: URL). Checked HERE, before anything is written, so a
+    // bad picture refuses the whole posting instead of leaving half of it.
+    $proofBytes = ''; $proofMime = null; $proofErr = '';
+    $noBill = !empty($_POST['no_bill']);
+    $proofReady = false;
+    if (is_file(__DIR__ . '/config/online_proofs.php')) {
+        require_once __DIR__ . '/config/online_proofs.php';
+        $proofReady = proofs_ready($pdo);
+    }
+    $proofRaw = (string) ($_POST['proof_data'] ?? '');
+    if ($proofReady && $proofRaw !== '') {
+        if (preg_match('#^data:image/[a-z]+;base64,#', $proofRaw, $pm)) {
+            $proofBytes = (string) base64_decode(substr($proofRaw, strlen($pm[0])), true);
+        }
+        $proofMime = proof_image_mime($proofBytes);
+        if ($proofMime === null) {
+            $proofErr = 'The bill photo could not be read (JPEG, PNG or WebP, at most 300 KB). Take it again or post without it.';
+        }
+        $noBill = false;
+    }
+
     // What kind of category is this? Decides the month picker, the drawer
     // lock and the limit checks. Read before validation so the rules can
     // branch on it; the authoritative re-read happens under FOR UPDATE below.
@@ -247,6 +269,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'post_
         $error = 'The amount must be more than zero.';
     } elseif ($description === '') {
         $error = 'Describe what the cash was spent on.';
+    } elseif ($proofErr !== '') {
+        $error = $proofErr;
     } else {
         try {
             $pdo->beginTransaction();
@@ -427,6 +451,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'post_
                         ->execute([$refuelledById, $expenseId]);
                 } catch (PDOException $eRef) {
                     // refuelled_by_id absent (add_fuel_accountability.sql not run).
+                }
+            }
+
+            // Bill photo / "No bill", in the SAME transaction as the expense.
+            if ($proofReady && $expenseId > 0) {
+                if ($proofMime !== null) {
+                    proof_insert($pdo, 'expense', $expenseId, $proofMime, $proofBytes, $userId);
+                } elseif ($noBill) {
+                    $pdo->prepare('UPDATE expenses SET no_bill = 1 WHERE id = ?')->execute([$expenseId]);
                 }
             }
 
@@ -955,6 +988,26 @@ try {
     } catch (PDOException $e2) { $pendingRows = []; }
 }
 
+// Bill picture chip per expense (docs/ONLINE_PAYMENT_PROOF_SPEC.md). Only for
+// expenses posted since the feature went live; older ones never had a picture.
+$proofChip = [];
+if (is_file(__DIR__ . '/partials/proof_box.php')) {
+    require_once __DIR__ . '/partials/proof_box.php';
+    if (proofs_ready($pdo)) {
+        $proofSince = proof_since($pdo);
+        $proofLite = [];
+        foreach (array_merge($rows, $pendingRows) as $pr0) {
+            if (($pr0['created_at'] ?? '') < $proofSince || !empty($pr0['voided_at'])) { continue; }
+            $proofLite[(int) $pr0['id']] = ['type' => 'expense', 'src_id' => (int) $pr0['id'],
+                'no_bill' => (int) ($pr0['no_bill'] ?? 0), 'status' => $pr0['approval_status'] ?? 'PENDING',
+                'taken_by' => (int) $pr0['posted_by_id']];
+        }
+        foreach (proof_attach($pdo, array_values($proofLite)) as $px) {
+            $proofChip[(int) $px['src_id']] = proof_chip($px);
+        }
+    }
+}
+
 // An approver may not decide their OWN posting (enforced in decide_expense();
 // mirrored here so the buttons are never rendered rather than rendered-and-
 // refused). $canApprove is the permission; this is the per-row test.
@@ -1300,6 +1353,9 @@ require __DIR__ . '/partials/sidebar.php';
                         <?= htmlspecialchars($pr['posted_by_name']) ?> ·
                         <?= htmlspecialchars(date('d/m h:i A', strtotime($pr['created_at'] ?? $pr['expense_date']))) ?>
                     </div>
+                    <?php if (isset($proofChip[(int) $pr['id']])): ?>
+                    <div class="pc-flags"><?= $proofChip[(int) $pr['id']] ?></div>
+                    <?php endif; ?>
                     <?php if ($over): ?>
                     <div class="pc-flags">
                         <span class="st-chip st-over" title="<?= htmlspecialchars($pr['limit_note'] ?? '') ?>">Over limit</span>
@@ -1558,6 +1614,13 @@ require __DIR__ . '/partials/sidebar.php';
                             <label>Paid to <span style="font-weight:400;color:var(--text-muted);">(optional)</span></label>
                             <input type="text" name="paid_to" maxlength="120" placeholder="Vendor / rider / staff name">
                         </div>
+                        <?php
+                        // Photo of the bill / "No bill" (docs/ONLINE_PAYMENT_PROOF_SPEC.md, mock screen 4).
+                        if (is_file(__DIR__ . '/partials/proof_box.php')) {
+                            require_once __DIR__ . '/partials/proof_box.php';
+                            echo proof_form_box($pdo);
+                        }
+                        ?>
                         <?= imp_confirm_field('Post this counter expense') ?>
                         <button type="submit" class="btn" style="width:100%;">Post Expense</button>
                         <div class="muted-note">Keep the receipt with the counter cash for the shift tally.</div>
@@ -1700,6 +1763,9 @@ require __DIR__ . '/partials/sidebar.php';
                                         }
                                         if (!empty($r['over_limit'])) {
                                             echo '<br><span class="st-chip st-over" title="' . htmlspecialchars($r['limit_note'] ?? 'Exceeded a shift limit') . '">Over limit</span>';
+                                        }
+                                        if (isset($proofChip[(int) $r['id']])) {
+                                            echo '<br>' . $proofChip[(int) $r['id']];
                                         }
                                     ?>
                                 </td>

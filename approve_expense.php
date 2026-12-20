@@ -214,6 +214,35 @@ require __DIR__ . '/partials/head.php';
                 </table>
 
                 <?php
+                // The bill photo (owner E2, docs/ONLINE_PAYMENT_PROOF_SPEC.md): shown
+                // to the emailed link without sign-in — proof_image.php accepts the
+                // same live token, for this expense only.
+                if (is_file(__DIR__ . '/config/online_proofs.php')) {
+                    require_once __DIR__ . '/config/online_proofs.php';
+                    if (proofs_ready($pdo)) {
+                        $bill = proof_attach($pdo, [['type' => 'expense', 'src_id' => (int) $expense['id'],
+                            'no_bill' => (int) ($expense['no_bill'] ?? 0), 'status' => $status]])[0];
+                        $billPic = $bill['pic'];
+                        echo '<div style="margin:14px 0;">';
+                        if ($billPic && $billPic['deleted_at'] === null) {
+                            $billUrl = 'proof_image.php?id=' . (int) $billPic['id'] . ($hasToken && $tokenValid ? '&token=' . urlencode($rawToken) : '');
+                            echo '<a href="' . htmlspecialchars($billUrl) . '" target="_blank" rel="noopener">'
+                               . '<img src="' . htmlspecialchars($billUrl) . '" alt="Bill for ' . htmlspecialchars($expense['expense_number']) . '"'
+                               . ' style="max-width:100%;max-height:420px;border-radius:10px;border:1px solid #4A5C6A;background:#fff;"></a>'
+                               . '<div style="font-size:12px;color:#4A5C6A;margin-top:4px;">Bill photo · tap to open full size</div>';
+                        } elseif ($billPic) {
+                            echo '<div style="font-size:13px;color:#4A5C6A;">Bill photo deleted after ' . PROOF_KEEP_DAYS . ' days.</div>';
+                        } elseif (!empty($expense['no_bill'])) {
+                            echo '<div style="font-size:13px;font-weight:700;color:#253745;">No bill — staff marked it (rickshaw, tip…).</div>';
+                        } else {
+                            echo '<div style="font-size:13px;font-weight:700;color:#A9111B;">No bill photo uploaded yet.</div>';
+                        }
+                        echo '</div>';
+                    }
+                }
+                ?>
+
+                <?php
                 // Vehicle running cost, when this expense names a vehicle — the
                 // approver should see cost per km while deciding, not later in a
                 // report. Renders nothing for a non-vehicle expense or before the

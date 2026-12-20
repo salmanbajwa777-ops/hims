@@ -618,6 +618,27 @@ require __DIR__ . '/partials/sidebar.php';
 
     <?php endif; ?>
 
+    <?php if ($showForm && !$editMode && is_file(__DIR__ . '/config/online_proofs.php')):
+        // Missing screenshots / bills for this day (owner D2: warn, never block).
+        require_once __DIR__ . '/config/online_proofs.php';
+        $proofMissing = proofs_ready($pdo)
+            ? array_values(array_filter(proof_user_rows($pdo, $uid, $today), 'proof_row_missing'))
+            : [];
+        if ($proofMissing):
+    ?>
+    <div class="proof-banner warn" style="max-width:900px;margin:0 auto 14px;">
+        <span style="font-size:20px">⚠</span>
+        <div class="grow"><b><?= count($proofMissing) ?> picture<?= count($proofMissing) === 1 ? '' : 's' ?> missing</b>
+            <?php foreach ($proofMissing as $pm): ?>
+                <br><?= htmlspecialchars($pm['number']) ?> · <?= htmlspecialchars($pm['type'] === 'expense' ? 'Expense · ' . $pm['category'] : PROOF_TYPE_LABEL[$pm['type']]) ?> · Rs <?= number_format((float) $pm['amount']) ?>
+                (<?= $pm['rejected'] ? 'picture rejected' : ($pm['type'] === 'expense' ? 'no bill' : 'online, no screenshot') ?>)
+            <?php endforeach; ?>
+            <br><span style="font-size:12.5px;">You can still close. Add them now, or admin approves from the bank app. After closing you can only upload a picture that admin rejected.</span>
+        </div>
+        <a class="btn secondary" href="my_uploads.php?date=<?= htmlspecialchars($today) ?>">Add now</a>
+    </div>
+    <?php endif; endif; ?>
+
     <?php if ($showForm): ?>
     <form method="POST" action="shift_closing.php" id="closeForm">
     <input type="hidden" name="action" value="<?= $editMode ? 'edit_closing' : 'close_day' ?>">
