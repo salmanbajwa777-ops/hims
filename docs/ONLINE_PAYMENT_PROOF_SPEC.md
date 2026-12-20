@@ -177,6 +177,8 @@ Size: the table holds at most 1 week of pictures (~100 KB each), well under 100 
 ## 10a. Uploading from a phone (owner 2026-12-20)
 The reception desktop has no camera. Staff upload from a phone instead: open the **HMIS Android app** (`hims-android`, WebView of hims.babymedics.com), sign in, go to **My uploads**, tap Camera or Gallery on the row. No separate native app and no new API: My uploads already lists the staff member's own Online payments with patient, MRN and amount. The desktop upload stays as it is.
 
+Menu: on a phone (narrow screen or forced Mobile view) **My uploads** is pinned at the top of the drawer and its usual Workspace copy is hidden, so it shows once. Same visibility as before (RECEPTION_CLOSE_DAY, not admin). The desktop menu is unchanged.
+
 App change (v1.1, versionCode 2):
 - **Camera** button (`capture="environment"`) opens the phone camera directly; the photo goes to the app's cache through a FileProvider and back to the page. The page's existing shrink to ~100 KB still runs.
 - **Gallery** and every other file input open a chooser with **Camera** offered next to Files/Gallery.

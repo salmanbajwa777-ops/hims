@@ -1106,3 +1106,13 @@ html[data-view="mobile"] .pchart-foot .pcf { flex-direction: row; justify-conten
 .proof-banner.bad { background: var(--danger-bg); color: var(--danger); }
 .proof-banner .grow { flex: 1; }
 .proof-banner .btn { white-space: nowrap; }
+
+/* Phone: My uploads pinned at the top of the drawer; its usual copy hides.
+   Mobile = narrow screen unless forced desktop, or forced mobile at any width. */
+.nav-phone-top { display: none; }
+@media (max-width: 900px) {
+    html:not([data-view="desktop"]) .nav-phone-top { display: block; }
+    html:not([data-view="desktop"]) .nav-item.nav-desk-only { display: none; }
+}
+html[data-view="mobile"] .nav-phone-top { display: block; }
+html[data-view="mobile"] .nav-item.nav-desk-only { display: none; }

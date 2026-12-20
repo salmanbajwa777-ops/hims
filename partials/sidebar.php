@@ -190,8 +190,10 @@ $sbGroups = [
              'perm' => 'RECEPTION_CLOSE_DAY', 'notAdmin' => true],
             // Own online payment screenshots + expense bills; the label carries
             // the count of rejected pictures waiting for a new one.
+            // 'cls' => nav-desk-only: on a phone this copy hides and the pinned
+            // one at the top of the drawer shows instead (see $sbPhoneTop below).
             ['slug' => 'my_uploads', 'label' => $sbMyUploadsLabel, 'icon' => 'receipt', 'href' => 'my_uploads.php',
-             'perm' => 'RECEPTION_CLOSE_DAY', 'notAdmin' => true],
+             'perm' => 'RECEPTION_CLOSE_DAY', 'notAdmin' => true, 'cls' => 'nav-desk-only'],
             // Today's own invoice/discount/refund/discharge activity — the
             // staff-facing sibling of the admin Visit Log below. 'notAdmin'
             // because an admin has their own copy of this reasoning: they
@@ -475,6 +477,7 @@ $sbRenderNav = function () use ($sbGroups, $sbIsAdmin, $sbBaseRole, $navActive, 
             }
 
             $cls = 'nav-item';
+            if (!empty($it['cls']))          { $cls .= ' ' . $it['cls']; }
             if (!empty($it['disabled']))     { $cls .= ' disabled'; }
             if ($navActive === $it['slug'])  { $cls .= ' active'; }
             $href = !empty($it['disabled']) ? '#' : $it['href'];
@@ -509,6 +512,23 @@ $sbRenderNav = function () use ($sbGroups, $sbIsAdmin, $sbBaseRole, $navActive, 
         <a class="sidebar-brand" href="<?= htmlspecialchars($sbHome) ?>">
             <div class="logo-mark">H</div> HIMS
         </a>
+        <?php
+        // Phone: My uploads pinned at the top of the drawer, because on a phone
+        // uploading payment pictures is the main job (ONLINE_PAYMENT_PROOF_SPEC
+        // 10a). Same visibility rule as the item itself; CSS shows it only in
+        // mobile view.
+        foreach ($sbGroups as $sbG) {
+            foreach ($sbG['items'] as $sbIt) {
+                if (($sbIt['slug'] ?? '') !== 'my_uploads' || !$sbItemVisible($sbIt)) { continue; }
+                $sbOn = $navActive === 'my_uploads';
+                echo '<div class="nav-group nav-phone-top"><a class="nav-item' . ($sbOn ? ' active' : '') . '" href="my_uploads.php"'
+                   . ($sbOn ? ' aria-current="page"' : '') . '>'
+                   . '<span class="nav-icon">' . sb_icon('receipt') . '</span> '
+                   . '<span class="nav-label">' . htmlspecialchars($sbIt['label']) . '</span></a></div>';
+                break 2;
+            }
+        }
+        ?>
         <?php $sbRenderNav(); ?>
         <?php require __DIR__ . '/view_toggle.php'; ?>
     </aside>
