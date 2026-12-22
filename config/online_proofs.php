@@ -715,7 +715,8 @@ function proof_sweep(PDO $pdo): int
 /**
  * Approval state of one cashier's shift (closing slip + admin_handovers.php),
  * read live. Same rows as day_cash_tally(): online payments in the business-day
- * window taken by $cashierId (only from when screenshots went live); counter expenses (CASH_COUNTER, not voided) posted
+ * window taken by $cashierId (before screenshots went live: only those given a
+ * picture or approval since); counter expenses (CASH_COUNTER, not voided) posted
  * by them for $date. Returns null when the proof tables are missing.
  *   pay / exp: approved|waiting|rejected|missing => [count, rupees]
  *   pic_rej:   pending expenses counted as rejected because their bill picture was
@@ -729,11 +730,16 @@ function proof_closing_approvals(PDO $pdo, int $cashierId, string $date): ?array
 {
     if (!proofs_ready($pdo)) { return null; }
     [$from, $to] = business_day_window($pdo, $date);
-    // Payments taken before screenshots went live are left out, not counted as
-    // "no picture" (live 2026-12-20: every older shift would otherwise be red).
+    // A payment taken before screenshots went live is left out unless it has
+    // since been given a picture or an approval: it never could have had one, so
+    // it is not "no picture" (live 2026-12-20: every older shift would otherwise
+    // be red), but one that was uploaded or approved later is still counted.
     $live = proof_live_since($pdo);
-    if ($live !== null && $live > $from) { $from = $live; }
-    $payRows = $from < $to ? proof_attach($pdo, proof_payments_between($pdo, $from, $to, $cashierId)) : [];
+    $payRows = array_values(array_filter(
+        proof_attach($pdo, proof_payments_between($pdo, $from, $to, $cashierId)),
+        fn($r) => $live === null || (string) $r['taken_at'] >= $live
+                  || $r['pic'] || $r['rejected'] || $r['approval']
+    ));
     $expRows = proof_attach($pdo, proof_expenses_where($pdo,
         "x.taken_by = ? AND x.expense_date = ? AND x.src_id IN (SELECT id FROM expenses WHERE source = 'CASH_COUNTER')",
         [$cashierId, $date]));
