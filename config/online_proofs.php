@@ -78,16 +78,28 @@ function proof_is_type(string $type): bool
  */
 function proof_since(PDO $pdo): string
 {
-    static $since = null;
-    if ($since === null) {
-        $since = date('Y-m-d H:i:s', strtotime('-' . PROOF_KEEP_DAYS . ' days'));
+    $since = date('Y-m-d H:i:s', strtotime('-' . PROOF_KEEP_DAYS . ' days'));
+    $live = proof_live_since($pdo);
+    return ($live !== null && $live > $since) ? $live : $since;
+}
+
+/**
+ * When screenshots went live: the proof_images table's creation time, or null
+ * if it cannot be read. Online payments taken before this never had a way to
+ * carry a picture, so they are not "missing" one.
+ */
+function proof_live_since(PDO $pdo): ?string
+{
+    static $live = false;
+    if ($live === false) {
+        $live = null;
         try {
             $created = $pdo->query("SELECT CREATE_TIME FROM information_schema.tables
                                      WHERE table_schema = DATABASE() AND table_name = 'proof_images'")->fetchColumn();
-            if ($created && $created > $since) { $since = (string) $created; }
-        } catch (Throwable $e) { /* keep 7 days back */ }
+            if ($created) { $live = (string) $created; }
+        } catch (Throwable $e) { /* unknown: no cutoff */ }
     }
-    return $since;
+    return $live;
 }
 
 // ---------------------------------------------------------------------------
@@ -703,7 +715,7 @@ function proof_sweep(PDO $pdo): int
 /**
  * Approval state of one cashier's shift (closing slip + admin_handovers.php),
  * read live. Same rows as day_cash_tally(): online payments in the business-day
- * window taken by $cashierId; counter expenses (CASH_COUNTER, not voided) posted
+ * window taken by $cashierId (only from when screenshots went live); counter expenses (CASH_COUNTER, not voided) posted
  * by them for $date. Returns null when the proof tables are missing.
  *   pay / exp: approved|waiting|rejected|missing => [count, rupees]
  *   pic_rej:   pending expenses counted as rejected because their bill picture was
@@ -717,7 +729,11 @@ function proof_closing_approvals(PDO $pdo, int $cashierId, string $date): ?array
 {
     if (!proofs_ready($pdo)) { return null; }
     [$from, $to] = business_day_window($pdo, $date);
-    $payRows = proof_attach($pdo, proof_payments_between($pdo, $from, $to, $cashierId));
+    // Payments taken before screenshots went live are left out, not counted as
+    // "no picture" (live 2026-12-20: every older shift would otherwise be red).
+    $live = proof_live_since($pdo);
+    if ($live !== null && $live > $from) { $from = $live; }
+    $payRows = $from < $to ? proof_attach($pdo, proof_payments_between($pdo, $from, $to, $cashierId)) : [];
     $expRows = proof_attach($pdo, proof_expenses_where($pdo,
         "x.taken_by = ? AND x.expense_date = ? AND x.src_id IN (SELECT id FROM expenses WHERE source = 'CASH_COUNTER')",
         [$cashierId, $date]));

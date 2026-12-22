@@ -210,6 +210,7 @@ $adminNameUpper = mb_strtoupper($closing['admin_name'] ?? '', 'UTF-8');
         <table class="amounts-table">
             <tr><th></th><th class="text-right">Approved</th><th class="text-right">Waiting</th><th class="text-right">Rejected</th><th class="text-right">No picture</th></tr>
             <?php foreach (['pay' => 'Online payments', 'exp' => 'Counter expenses'] as $ak => $aLabel): ?>
+            <?php if (!array_sum(array_column($appr[$ak], 0))) { continue; } ?>
             <tr>
                 <td><?= $aLabel ?></td>
                 <td class="text-right"><?= $apprCell($appr[$ak]['approved']) ?></td>
