@@ -1,4 +1,4 @@
-name: Deploy vaccinepk.com to FTP
+name: Deploy hims.babymedics.com to FTP
 
 on:
   push:
