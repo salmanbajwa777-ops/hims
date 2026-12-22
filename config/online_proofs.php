@@ -699,3 +699,51 @@ function proof_sweep(PDO $pdo): int
     audit_log($pdo, 'proof_sweep', "Deleted $n picture(s) after " . PROOF_KEEP_DAYS . " days: #" . implode(', #', $ids), null);
     return (int) $n;
 }
+
+/**
+ * Approval state of one cashier's shift (closing slip + admin_handovers.php),
+ * read live. Same rows as day_cash_tally(): online payments in the business-day
+ * window taken by $cashierId; counter expenses (CASH_COUNTER, not voided) posted
+ * by them for $date. Returns null when the proof tables are missing.
+ *   pay / exp: approved|waiting|rejected|missing => [count, rupees]
+ *   pic_rej:   pending expenses counted as rejected because their bill picture was
+ *   diff, diff_billed, diff_approved: payments approved at a different amount
+ * Payments: approved = current approval; waiting = picture, no approval;
+ * rejected = rejected picture not replaced; missing = no picture.
+ * Expenses: APPROVED / REJECTED by status; PENDING with a rejected, unreplaced
+ * bill = rejected; PENDING with a bill or "No bill" = waiting; else missing.
+ */
+function proof_closing_approvals(PDO $pdo, int $cashierId, string $date): ?array
+{
+    if (!proofs_ready($pdo)) { return null; }
+    [$from, $to] = business_day_window($pdo, $date);
+    $payRows = proof_attach($pdo, proof_payments_between($pdo, $from, $to, $cashierId));
+    $expRows = proof_attach($pdo, proof_expenses_where($pdo,
+        "x.taken_by = ? AND x.expense_date = ? AND x.src_id IN (SELECT id FROM expenses WHERE source = 'CASH_COUNTER')",
+        [$cashierId, $date]));
+    $z = ['approved' => [0, 0.0], 'waiting' => [0, 0.0], 'rejected' => [0, 0.0], 'missing' => [0, 0.0]];
+    $out = ['pay' => $z, 'exp' => $z, 'pic_rej' => 0, 'diff' => 0, 'diff_billed' => 0.0, 'diff_approved' => 0.0];
+    foreach ($payRows as $r) {
+        $a = (float) $r['amount'];
+        if ($r['approval']) {
+            $k = 'approved';
+            if (abs((float) $r['approval']['amount'] - $a) >= 0.01) {
+                $out['diff']++; $out['diff_billed'] += $a; $out['diff_approved'] += (float) $r['approval']['amount'];
+            }
+        } elseif ($r['pic'])     { $k = 'waiting'; }
+        elseif ($r['rejected']) { $k = 'rejected'; }
+        else                     { $k = 'missing'; }
+        $out['pay'][$k][0]++; $out['pay'][$k][1] += $a;
+    }
+    foreach ($expRows as $r) {
+        $a = (float) $r['amount'];
+        $st = $r['status'] ?? '';
+        if ($st === 'APPROVED')                     { $k = 'approved'; }
+        elseif ($st === 'REJECTED')                 { $k = 'rejected'; }
+        elseif (!$r['pic'] && $r['rejected'])       { $k = 'rejected'; $out['pic_rej']++; }
+        elseif ($r['pic'] || !empty($r['no_bill'])) { $k = 'waiting'; }
+        else                                        { $k = 'missing'; }
+        $out['exp'][$k][0]++; $out['exp'][$k][1] += $a;
+    }
+    return $out;
+}

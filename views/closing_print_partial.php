@@ -185,6 +185,48 @@ $adminNameUpper = mb_strtoupper($closing['admin_name'] ?? '', 'UTF-8');
         <p class="detail" style="font-size:8.5px;">Stream rows were rebuilt from current records and no longer add up to the gross total closed at shift end (a bill was voided or changed since). Gross, cash and online are the closing-time figures.</p>
         <?php endif; ?>
 
+        <?php
+        // Approval state of this cashier's online payments and counter expenses
+        // for the shift date, read LIVE at print time (docs/ONLINE_PAYMENT_PROOF_SPEC.md).
+        // A reprint can therefore differ from the signed copy, so the heading
+        // carries the print time. Same row sets as the tally: payments via
+        // proof_payments_between() over the business-day window; expenses with the
+        // tally's WHERE (CASH_COUNTER, expense_date, posted_by, not voided).
+        // Rules live in proof_closing_approvals() (config/online_proofs.php).
+        $appr = null;
+        try {
+            require_once __DIR__ . '/../config/online_proofs.php';
+            $appr = proof_closing_approvals($pdo, (int) $closing['cashier_id'], $closing['closing_date']);
+        } catch (Throwable $e) {
+            error_log('[closing_print] approvals: ' . $e->getMessage());
+            $appr = null;
+        }
+        $apprCell = function (array $c): string {
+            return $c[0] ? $c[0] . ' &middot; ' . number_format($c[1], 2) : '&mdash;';
+        };
+        ?>
+        <?php if ($appr && (array_sum(array_column($appr['pay'], 0)) || array_sum(array_column($appr['exp'], 0)))): ?>
+        <div class="section-title">APPROVALS — STATUS AT PRINT TIME (<?= date('d/m H:i') ?>) — COUNT &middot; RS</div>
+        <table class="amounts-table">
+            <tr><th></th><th class="text-right">Approved</th><th class="text-right">Waiting</th><th class="text-right">Rejected</th><th class="text-right">No picture</th></tr>
+            <?php foreach (['pay' => 'Online payments', 'exp' => 'Counter expenses'] as $ak => $aLabel): ?>
+            <tr>
+                <td><?= $aLabel ?></td>
+                <td class="text-right"><?= $apprCell($appr[$ak]['approved']) ?></td>
+                <td class="text-right"><?= $apprCell($appr[$ak]['waiting']) ?></td>
+                <td class="text-right"<?= $appr[$ak]['rejected'][0] ? ' style="font-weight:bold;"' : '' ?>><?= $apprCell($appr[$ak]['rejected']) ?></td>
+                <td class="text-right"<?= $appr[$ak]['missing'][0] ? ' style="font-weight:bold;"' : '' ?>><?= $apprCell($appr[$ak]['missing']) ?></td>
+            </tr>
+            <?php endforeach; ?>
+        </table>
+        <?php if ($appr['pic_rej'] || $appr['diff']): ?>
+        <p class="detail" style="font-size:8.5px;">
+            <?php if ($appr['pic_rej']): ?>Expense rejected includes <?= $appr['pic_rej'] ?> with the bill picture rejected (expense still pending, new picture due). <?php endif; ?>
+            <?php if ($appr['diff']): ?><strong>Approved at a different amount: <?= $appr['diff'] ?> payment<?= $appr['diff'] > 1 ? 's' : '' ?>, billed Rs <?= number_format($appr['diff_billed'], 2) ?>, seen in bank Rs <?= number_format($appr['diff_approved'], 2) ?>.</strong><?php endif; ?>
+        </p>
+        <?php endif; ?>
+        <?php endif; ?>
+
         <?php if ($closing['variance_note']): ?>
         <p class="detail"><strong>Variance note:</strong> <?= htmlspecialchars($closing['variance_note']) ?></p>
         <?php endif; ?>

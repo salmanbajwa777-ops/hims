@@ -21,6 +21,46 @@ require_once __DIR__ . '/config/permissions.php';
 refresh_session_permissions($pdo);
 require_once __DIR__ . '/config/billing.php';
 require_once __DIR__ . '/config/payment_methods.php';
+require_once __DIR__ . '/config/online_proofs.php';   // proof_closing_approvals()
+
+/**
+ * Approval pills for one closing: one for online payments, one for counter
+ * expenses (skipped when the shift had none). Live state, same numbers as the
+ * slip's APPROVALS table. Green = all approved; red = anything rejected or with
+ * no picture; amber = still waiting. Rupees in the tooltip.
+ */
+function ho_approval_pills(PDO $pdo, int $cashierId, string $date): string
+{
+    try {
+        $a = proof_closing_approvals($pdo, $cashierId, $date);
+    } catch (Throwable $e) {
+        error_log('[admin_handovers approvals] ' . $e->getMessage());
+        return '';
+    }
+    if (!$a) { return ''; }
+    $out = [];
+    foreach (['pay' => 'Online', 'exp' => 'Expenses'] as $k => $label) {
+        $c = $a[$k];
+        $total = $c['approved'][0] + $c['waiting'][0] + $c['rejected'][0] + $c['missing'][0];
+        if (!$total) { continue; }
+        $parts = [$c['approved'][0] . '/' . $total . ' approved'];
+        $tip = ['Approved ' . $c['approved'][0] . ' · Rs ' . number_format($c['approved'][1], 0)];
+        foreach (['waiting' => 'waiting', 'rejected' => 'rejected', 'missing' => 'no picture'] as $s => $word) {
+            if ($c[$s][0]) { $parts[] = $c[$s][0] . ' ' . $word; }
+            $tip[] = ucfirst($word) . ' ' . $c[$s][0] . ' · Rs ' . number_format($c[$s][1], 0);
+        }
+        if ($k === 'exp' && $a['pic_rej']) { $tip[] = $a['pic_rej'] . ' rejected = bill picture rejected, expense still pending'; }
+        if ($k === 'pay' && $a['diff']) {
+            $parts[] = $a['diff'] . ' different amount';
+            $tip[] = 'Approved at a different amount: billed Rs ' . number_format($a['diff_billed'], 0) . ', seen in bank Rs ' . number_format($a['diff_approved'], 0);
+        }
+        $cls = ($c['rejected'][0] || $c['missing'][0] || ($k === 'pay' && $a['diff'])) ? 'red'
+             : ($c['waiting'][0] ? 'amber' : 'green');
+        $out[] = '<span class="ho-pill ap ' . $cls . '" title="' . htmlspecialchars(implode("\n", $tip)) . '">'
+               . $label . ' ' . htmlspecialchars(implode(' · ', $parts)) . '</span>';
+    }
+    return implode(' ', $out);
+}
 
 // Either permission opens the page; the POST actions below re-check the
 // stricter one so a URL-crafted POST from an audit-only session still 403s.
@@ -310,7 +350,7 @@ $hLimit = $hFiltered ? 300 : 30;
 try {
     $historyStmt = $pdo->prepare("
         SELECT c.closing_number, c.closing_date, c.handover_declared, c.handover_received,
-               c.variance, c.received_at, c.id, $editCountSelect
+               c.variance, c.received_at, c.id, c.cashier_id, $editCountSelect
                cu.name AS cashier_name, ru.name AS received_by_name
         FROM shift_closings c
         JOIN users cu ON cu.id = c.cashier_id
@@ -452,6 +492,12 @@ require __DIR__ . '/partials/sidebar.php';
 .ho-pill.green { background: var(--green-bg); color: var(--green-text); }
 .ho-pill.amber { background: var(--amber-bg); color: var(--amber-text); }
 .ho-pill.red { background: var(--red-bg); color: var(--red-text); }
+/* Approval pills wrap: the history panel is narrow on a laptop, and a long
+   "3/8 approved · 3 waiting · 1 rejected …" must not widen the table. */
+.ho-pill.ap { white-space: normal; line-height: 1.35; padding-top: 3px; padding-bottom: 3px; border-radius: 8px; }
+.htable tr.has-ap td { border-bottom: none; padding-bottom: 3px; }
+.htable tr.ap-row td { padding-top: 0; border-top: none; }
+.htable tr.ap-row .ho-pill { margin: 0 6px 4px 0; }
 
 .edit-log { margin-top: 12px; border: 1px solid var(--amber); border-radius: var(--radius-input); background: var(--amber-bg); padding: 12px 14px; overflow-x: auto; }
 .edit-log-title { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--amber-text); margin-bottom: 8px; }
@@ -780,6 +826,8 @@ require __DIR__ . '/partials/sidebar.php';
                                 <?= $pEdited && $p['edited_at'] ? ' · last edit ' . date('H:i', strtotime($p['edited_at'])) : '' ?>
                                 · variance <?= number_format((float) $p['variance'], 2) ?><?= $p['variance_note'] ? ' (note attached)' : '' ?>
                             </div>
+                            <?php $pPills = ho_approval_pills($pdo, (int) $p['cashier_id'], $p['closing_date']); ?>
+                            <?php if ($pPills !== ''): ?><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;"><?= $pPills ?></div><?php endif; ?>
                             <?php // Cross-check BEFORE signing — this is the gate the list exists for. ?>
                             <div style="margin-top:8px;"><a class="txn-link" href="admin_handovers.php?closing=<?= (int) $p['id'] ?>">View transactions</a></div>
                         </div>
@@ -1037,7 +1085,10 @@ require __DIR__ . '/partials/sidebar.php';
                     <?php endif; ?>
                     <?php foreach ($history as $h): ?>
                     <?php $disc = round((float) $h['handover_received'] - (float) $h['handover_declared'], 2); ?>
-                    <tr>
+                    <?php // Approvals go on a full-width line under the row, not in a column:
+                          // the panel is too narrow on a laptop for a seventh column. ?>
+                    <?php $hPills = ho_approval_pills($pdo, (int) $h['cashier_id'], $h['closing_date']); ?>
+                    <tr<?= $hPills !== '' ? ' class="has-ap"' : '' ?>>
                         <?php // Show the year too: the list now reaches back months, so "Fri 24/07" alone is ambiguous. ?>
                         <td class="nowrap"><?= date('d/m/y', strtotime($h['closing_date'])) ?></td>
                         <td class="nowrap"><a class="slip-link" href="shift_closing.php?print=1&closing_id=<?= (int) $h['id'] ?>" target="_blank"><?= htmlspecialchars($h['closing_number']) ?></a></td>
@@ -1057,6 +1108,9 @@ require __DIR__ . '/partials/sidebar.php';
                             <a class="txn-link" href="admin_handovers.php?closing=<?= (int) $h['id'] ?><?= $histQs ?>">Transactions</a>
                         </td>
                     </tr>
+                    <?php if ($hPills !== ''): ?>
+                    <tr class="ap-row"><td colspan="6"><?= $hPills ?></td></tr>
+                    <?php endif; ?>
                     <?php endforeach; ?>
                 </table>
                 </div>
